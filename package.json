@@ -24,7 +24,7 @@
     "productName": "Stream Collector",
     "files": ["src/**/*", "package.json", "node_modules/hls.js/dist/hls.min.js"],
     "directories": { "output": "dist" },
-    "win": { "target": ["nsis", "portable"], "signAndEditExecutable": false },
+    "win": { "target": ["nsis", "portable"] },
     "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true },
     "portable": { "artifactName": "StreamCollector-Portable-${version}.exe" }
   }

@@ -28,7 +28,7 @@ jobs:
         run: npm test
 
       - name: Build installer and portable exe
-        run: npx electron-builder --win nsis portable --x64 --publish never -c.win.signAndEditExecutable=true
+        run: npx electron-builder --win nsis portable --x64 --publish never
 
       - name: Upload build
         uses: actions/upload-artifact@v4
