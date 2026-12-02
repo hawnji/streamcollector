@@ -48,4 +48,32 @@ function currentProgram(programs, startKey, stopKey, now = Date.now()) {
   }) || null;
 }
 
-module.exports = { setFetch, request, getJson, uuid, chunk, currentProgram };
+// Find `marker` in a page and parse the JSON array/object that follows it.
+function extractJsonAfter(text, marker) {
+  const at = text.indexOf(marker);
+  if (at < 0) return null;
+  let i = at + marker.length;
+  while (/\s/.test(text[i])) i++;
+  const start = i;
+  let depth = 0;
+  let inStr = false;
+  for (; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '[' || ch === '{') depth++;
+    else if (ch === ']' || ch === '}') {
+      depth--;
+      if (depth === 0) {
+        try { return JSON.parse(text.slice(start, i + 1)); } catch (_) { return null; }
+      }
+    }
+  }
+  return null;
+}
+
+module.exports = { extractJsonAfter, setFetch, request, getJson, uuid, chunk, currentProgram };

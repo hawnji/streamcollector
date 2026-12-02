@@ -82,6 +82,10 @@ app.whenReady().then(() => {
   const dataDir = app.getPath('userData');
   const store = createStore(dataDir);
   if (!store.get('deviceId')) store.set('deviceId', crypto.randomUUID());
+  // Use the plain Chromium user agent (without the "Electron" and app tokens)
+  // so services send the same pages they send a normal browser.
+  const ses = session.defaultSession;
+  ses.setUserAgent(ses.getUserAgent().replace(/\s(stream-collector|Electron)\/\S+/gi, ''));
   util.setFetch((url, opts) => net.fetch(url, opts));
 
   const ctx = {

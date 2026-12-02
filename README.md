@@ -11,7 +11,7 @@ A Windows app that puts the free live TV channels from **Pluto TV**, **Tubi** an
 
 **Option A: the ready-made app (no setup)**
 
-1. Download `StreamCollector-Portable-1.1.0.exe`.
+1. Download `StreamCollector-Portable-1.2.0.exe`.
 2. Double-click it. Windows may show "Windows protected your PC" because the app isn't code-signed. Click **More info**, then **Run anyway**.
 
 **Option B: run from the source code**
@@ -20,7 +20,7 @@ A Windows app that puts the free live TV channels from **Pluto TV**, **Tubi** an
 2. Unzip the `stream-collector-source.zip` folder somewhere, for example your Documents folder.
 3. Double-click **`Start Stream Collector.bat`**. The first run downloads what the app needs (a few minutes), then the app opens. After that it starts in seconds.
 
-**Build your own installer** (optional): double-click **`Build Windows App.bat`**. When it finishes, the `dist` folder opens with a normal installer (`Stream Collector Setup 1.1.0.exe`) and a portable `.exe`.
+**Build your own installer** (optional): double-click **`Build Windows App.bat`**. When it finishes, the `dist` folder opens with a normal installer (`Stream Collector Setup 1.2.0.exe`) and a portable `.exe`.
 
 ## What each source uses
 
@@ -29,8 +29,8 @@ The app only uses the public, no-login guides that each service's own website us
 | Source | How channels are listed | Plays in the app? |
 |---|---|---|
 | Pluto TV | Pluto's public guide (same one pluto.tv uses) | Yes, all channels (ads included, as on Pluto) |
-| Tubi | Tubi's public live-TV guide | Channels without DRM play in the app. DRM-protected channels open on tubitv.com |
-| Plex | Plex's free live TV lineup, with a guest (no account) token | Yes |
+| Tubi | The channel list on tubitv.com/live and Tubi's public programming feed | Channels without DRM play in the app. DRM-protected channels open on tubitv.com |
+| Plex | The channel list on Plex's public live TV page (watch.plex.tv/live-tv) | No. Plex only gives guest access to its own apps, so Plex channels open on watch.plex.tv in your browser |
 
 Things to know:
 

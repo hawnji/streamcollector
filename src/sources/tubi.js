@@ -2,15 +2,21 @@
 // Reads Tubi's public live-TV guide (the one tubitv.com/live uses, no login).
 // Some Tubi channels are DRM protected (they carry a license server). We never
 // try to get around that: those channels are listed but open in the browser.
-const { getJson, chunk, currentProgram } = require('./util');
+const { getJson, request, chunk, currentProgram, extractJsonAfter } = require('./util');
 
-const GENRE_URLS = [
-  'https://tubitv.com/oz/epg/genre?isKidsMode=false',
-];
-const PROGRAMMING_URLS = [
-  ids => `https://tubitv.com/oz/epg/programming?content_id=${ids.join(',')}`,
-  ids => `https://epg-cdn.production-public.tubi.io/content/epg/programming?platform=web&lookahead=1&content_id=${ids.join(',')}`,
-];
+// The channel list (grouped by genre) is part of the public tubitv.com/live
+// page. The programming feed then gives each channel's details and stream.
+const LIVE_PAGE = 'https://tubitv.com/live';
+const PROGRAMMING_URL = (ids, deviceId) =>
+  `https://epg-cdn.production-public.tubi.io/content/epg/programming?platform=web&device_id=${encodeURIComponent(deviceId)}&lookahead=1&content_id=${ids.join(',')}`;
+// Rows Tubi shows at the top of its guide; real genres come after them.
+const NOT_GENRES = /^(favorites|recommended|featured|recently added)$/i;
+
+function parseGenres(html) {
+  const list = extractJsonAfter(html, '"contentIdsByContainer":');
+  if (!Array.isArray(list)) return null;
+  return list.map(g => ({ name: g.name || 'Live', ids: (g.contents || []).map(String) }));
+}
 
 function pickStream(resources) {
   if (!Array.isArray(resources)) return { url: null, drm: false };
@@ -23,7 +29,7 @@ function pickStream(resources) {
 
 function imageOf(row) {
   const im = row.images || {};
-  for (const k of ['thumbnail', 'landscape', 'poster']) {
+  for (const k of ['thumbnail', 'landscape', 'poster', 'hero']) {
     const v = im[k];
     if (Array.isArray(v) && v[0]) return v[0];
     if (typeof v === 'string') return v;
@@ -33,14 +39,8 @@ function imageOf(row) {
 
 module.exports = function createTubi(ctx) {
   async function fetchProgramming(ids) {
-    let lastErr;
-    for (const make of PROGRAMMING_URLS) {
-      try {
-        const data = await getJson(make(ids));
-        return data.rows || data.items || [];
-      } catch (e) { lastErr = e; }
-    }
-    throw lastErr;
+    const data = await getJson(PROGRAMMING_URL(ids, ctx.deviceId));
+    return data.rows || data.items || [];
   }
 
   return {
@@ -49,22 +49,20 @@ module.exports = function createTubi(ctx) {
     homepage: 'https://tubitv.com/live',
 
     async listChannels() {
-      let genres;
-      for (const u of GENRE_URLS) {
-        try { genres = await getJson(u); break; } catch (e) { ctx.log(`Tubi genre list failed: ${e.message}`); }
-      }
-      if (!genres) throw new Error('Tubi live guide is not reachable (Tubi is only available in some countries)');
-      const list = Array.isArray(genres) ? genres : (genres.containers || genres.genres || []);
+      const html = await (await request(LIVE_PAGE, { headers: { Accept: 'text/html' } })).text();
+      const genres = parseGenres(html);
+      if (!genres) throw new Error('Could not read the channel list from tubitv.com/live (Tubi may have changed its site, or isn\'t available in your country)');
 
+      // Use a channel's first real genre; fall back to "Featured" etc. only if it has none.
       const genreOf = new Map();
-      for (const g of list) {
-        const name = g.name || g.title || g.container_name || 'Live';
-        for (const id of g.content_ids || g.contents || []) {
-          const key = String(id);
-          if (!genreOf.has(key)) genreOf.set(key, name);
+      for (const pass of [false, true]) {
+        for (const g of genres) {
+          if (NOT_GENRES.test(g.name) !== pass) continue;
+          for (const id of g.ids) if (!genreOf.has(id)) genreOf.set(id, g.name);
         }
       }
       const ids = [...genreOf.keys()];
+      if (!ids.length) throw new Error('Tubi listed no live channels for your region');
       const rows = [];
       for (const part of chunk(ids, 100)) rows.push(...await fetchProgramming(part));
 
@@ -98,3 +96,5 @@ module.exports = function createTubi(ctx) {
     },
   };
 };
+
+module.exports.parseGenres = parseGenres;

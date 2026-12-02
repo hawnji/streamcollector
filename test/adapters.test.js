@@ -13,21 +13,18 @@ const routes = {
   ] }),
   'service-channels.clusters.pluto.tv/v2/guide/categories': () => ({ data: [{ name: 'News', channelIDs: ['p1'] }] }),
   'service-channels.clusters.pluto.tv/v2/guide/timelines': () => ({ data: [{ channelId: 'p1', timeline: [{ title: 'Morning Show', start: iso(-60000), stop: iso(60000) }] }] }),
-  'tubitv.com/oz/epg/genre': () => ([{ name: 'News', content_ids: [11, 12] }]),
-  'tubitv.com/oz/epg/programming': () => ({ rows: [
+  'tubitv.com/live': () => '<script>window.__data={"a":undefined,"epg":{"contentIdsByContainer":[{"name":"Featured","contents":["12"]},{"name":"News","contents":["11","12"]},{"name":"Odd \\"quoted\\" ]","contents":[]}]}};</script>',
+  'epg-cdn.production-public.tubi.io/content/epg/programming': () => ({ rows: [
     { content_id: 11, title: 'Tubi Clear', images: { thumbnail: ['https://img/t11.png'] }, video_resources: [{ type: 'hlsv3', manifest: { url: 'https://tubi/11.m3u8' } }], programs: [{ title: 'Live Now', start_time: iso(-1000), end_time: iso(1000) }] },
     { content_id: 12, title: 'Tubi DRM', images: {}, video_resources: [{ type: 'hlsv6_widevine', license_server: { url: 'x' }, manifest: { url: 'https://tubi/12.m3u8' } }] },
   ] }),
-  'clients.plex.tv/api/v2/users/anonymous': () => ({ authToken: 'PLEXTOK' }),
-  'epg.provider.plex.tv/lineups/plex/channels': () => ({ MediaContainer: { Channel: [
-    { id: 'x1', title: 'Plex Movies', slug: 'plex-movies', thumb: 'https://img/x1.png', Genre: [{ tag: 'Movies' }], Media: [{ Part: [{ key: '/library/parts/x1.m3u8' }] }] },
-  ] } }),
+  'watch.plex.tv/live-tv': () => 'self.__next_f.push([1,"{\\"id\\":\\"6a1610bebdf296985fd95603-5fb84bc1b7ad2d002dcb735f\\",\\"slug\\":\\"moviesphere\\",\\"title\\":\\"Movies \\\\u0026 More\\",\\"thumb\\":\\"https://img/x1.png\\",\\"url\\":\\"x\\"} {\\"id\\":\\"6a1610bebdf296985fd95603-5fb84bc1b7ad2d002dcb735f\\",\\"slug\\":\\"moviesphere\\",\\"title\\":\\"dup\\",\\"thumb\\":\\"\\"}"])',
 };
 util.setFetch(async url => {
   const u = new URL(url);
   const key = Object.keys(routes).find(k => (u.host + u.pathname).startsWith(k));
   if (!key) return { ok: false, status: 404, json: async () => ({}) };
-  return { ok: true, status: 200, json: async () => routes[key]() };
+  return { ok: true, status: 200, json: async () => routes[key](), text: async () => routes[key]() };
 });
 
 const mem = {};
@@ -59,15 +56,18 @@ const ctx = {
   assert.equal(drmRes.type, 'web');
   assert.equal(drmRes.url, 'https://tubitv.com/live/12');
 
-  const x = by('plex:x1');
-  assert.equal(x.category, 'Movies');
-  assert.equal((await reg.resolve('plex:x1')).url, 'https://epg.provider.plex.tv/library/parts/x1.m3u8?X-Plex-Token=PLEXTOK');
-  assert.equal(reg.streamHeaderRules()[0].headers['X-Plex-Token'], 'PLEXTOK');
+  assert.equal(by('tubi:12').category, 'News', 'real genre wins over Featured');
+  const plexChans = chans.filter(c => c.source === 'plex');
+  assert.equal(plexChans.length, 1, 'duplicates removed');
+  const x = plexChans[0];
+  assert.equal(x.name, 'Movies & More');
+  assert.equal(x.playable, false);
+  const xr = await reg.resolve(x.key);
+  assert.equal(xr.type, 'web');
+  assert.equal(xr.url, 'https://watch.plex.tv/live-tv/channel/moviesphere');
 
   // A source that is down keeps its last good list and reports the error.
-  routes['tubitv.com/oz/epg/genre'] = () => { throw new Error('down'); };
-  const old = routes['tubitv.com/oz/epg/genre'];
-  delete routes['tubitv.com/oz/epg/genre'];
+  delete routes['tubitv.com/live'];
   const again = await reg.refresh(true);
   assert.ok(again.some(c => c.key === 'tubi:11'), 'cached Tubi list kept');
   const tubiStatus = reg.listSources().find(s => s.id === 'tubi').status;
