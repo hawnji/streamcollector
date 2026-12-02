@@ -20,7 +20,13 @@ const state = {
   watching: [], // [{key, tile, hls, el}]
   audioKey: null,
   layout: store.get('layout', 'auto'),
+  // On Demand titles and collection channels added to Multiview, by tile key.
+  vodItems: new Map(Object.entries(store.get('vodTiles', {}))),
 };
+
+// A tile's channel: a live channel, an on-demand title or a collection channel.
+const channelFor = key => state.byKey.get(key) || state.vodItems.get(key);
+const isVodKey = key => /^vod(ch)?:/.test(key);
 
 function toast(msg) {
   const t = $('#toast');
@@ -47,6 +53,7 @@ function showView(name) {
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === name));
   state.view = name;
   if (name === 'guide') renderGuide(true);
+  if (name === 'ondemand') initVod();
 }
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showView(t.dataset.view)));
 
@@ -230,6 +237,9 @@ function updateWatchUi() {
   $('#grid').style.display = n ? 'grid' : 'none';
   applyLayout();
   store.set('watching', state.watching.map(w => w.key));
+  const vodTiles = {};
+  for (const w of state.watching) if (isVodKey(w.key) && state.vodItems.has(w.key)) vodTiles[w.key] = state.vodItems.get(w.key);
+  store.set('vodTiles', vodTiles);
 }
 
 function applyLayout() {
@@ -337,7 +347,7 @@ function overlay(w, content) {
 }
 
 function showFallback(w, reason) {
-  const c = state.byKey.get(w.key);
+  const c = channelFor(w.key);
   // Hand the sound to a tile that is actually playing.
   if (!w.muted && !anyAudible(w)) {
     const other = state.watching.find(x => x !== w && x.ready);
@@ -357,6 +367,9 @@ function destroyPlayer(w) {
   if (w.hls) { try { w.hls.destroy(); } catch (_) {} w.hls = null; }
   destroyPage(w);
   w.ready = false;
+  w.video.onended = null;
+  w.video.onerror = null;
+  w.video.controls = false;
   w.video.removeAttribute('src');
   try { w.video.load(); } catch (_) {}
 }
@@ -365,11 +378,19 @@ async function startPlayback(w) {
   const gen = (w.gen = (w.gen || 0) + 1);
   destroyPlayer(w);
   overlay(w, el('div', { class: 'spinner' }));
+  const c = channelFor(w.key);
   let res;
-  try { res = await api.resolveStream(w.key); } catch (e) { res = { type: 'web', reason: e.message }; }
+  try {
+    if (c && c.vodChannel) res = await nextChannelItem(w, c);
+    else if (c && c.vod) res = await api.vodResolve(c.vod);
+    else res = await api.resolveStream(w.key);
+  } catch (e) { res = { type: 'web', reason: e.message }; }
   if (!state.watching.includes(w) || w.gen !== gen) return; // removed or restarted while loading
-  if (res.type === 'page') return startPage(w, res.url, gen);
+  if (!res) return showFallback(w, 'Nothing in this collection could play.');
+  if (res.type === 'page') return startPage(w, res.url, gen, res.focus !== false);
+  if (res.type === 'file') return startFile(w, res.url, gen);
   if (res.type !== 'hls') return showFallback(w, res.reason);
+  w.video.controls = !!(c && c.vod); // on-demand titles can be paused and seeked
 
   const video = w.video;
   const onPlaying = () => {
@@ -420,9 +441,61 @@ async function startPlayback(w) {
   }, 25000);
 }
 
+// Plain video files (Internet Archive): play directly, with seek controls.
+function startFile(w, url, gen) {
+  const video = w.video;
+  const c = channelFor(w.key);
+  video.controls = true;
+  video.addEventListener('playing', () => {
+    if (w.gen !== gen) return;
+    overlay(w, null);
+    w.ready = true;
+    if (!anyAudible()) setAudio(w.key);
+  }, { once: true });
+  video.onerror = () => {
+    if (w.gen !== gen) return;
+    if (c && c.vodChannel) { toast('Skipping a video that would not play.'); return advanceChannel(w); }
+    showFallback(w, 'This video file could not play in the app.');
+  };
+  video.onended = () => { if (w.gen === gen && c && c.vodChannel) advanceChannel(w); };
+  video.src = url;
+  video.play().catch(() => {});
+}
+
+/* ---------- Collection channels ----------
+   An Internet Archive collection played back to back, most popular first,
+   like a TV channel. The position is remembered between launches. */
+const channelPos = store.get('vodChannelPos', {});
+
+async function nextChannelItem(w, c) {
+  const ch = c.vodChannel;
+  let index = channelPos[w.key] || 0;
+  for (let tries = 0; tries < 6; tries++) {
+    const r = await api.vodChannelItem(ch.source, ch.collection, index);
+    if (!r) return null;
+    if (r.total && index >= r.total) { index = 0; continue; }
+    if (r.skip) { index++; continue; }
+    channelPos[w.key] = index;
+    store.set('vodChannelPos', channelPos);
+    w.nowTitle = r.title;
+    w.nameEl.textContent = `${c.name} · ${r.title}`;
+    w.nameEl.title = `Now: ${r.title}`;
+    c.webUrl = r.webUrl || c.webUrl;
+    return r;
+  }
+  return null;
+}
+
+function advanceChannel(w) {
+  channelPos[w.key] = (channelPos[w.key] || 0) + 1;
+  store.set('vodChannelPos', channelPos);
+  startPlayback(w);
+}
+
 // The stream failed. Before giving up, look for it again once: "My sites"
 // pages are scanned again, other sources reload their guide.
 async function tryRescan(w, why) {
+  if (isVodKey(w.key)) return showFallback(w, why);
   if (w.rescanned) return showFallback(w, why);
   w.rescanned = true;
   const gen = w.gen;
@@ -478,13 +551,14 @@ function destroyPage(w) {
   if (w.pageBtn) w.pageBtn.style.display = 'none';
 }
 
-function startPage(w, url, gen) {
+function startPage(w, url, gen, focus = true) {
   const wv = document.createElement('webview');
   wv.setAttribute('partition', 'persist:pages');
   wv.setAttribute('src', url);
   wv.className = 'page-view';
   w.webview = wv;
-  w.pageFocus = true;
+  w.pageFocus = focus;
+  w.pageBtn.title = focus ? 'Show the whole page (to use its controls)' : 'Show only the video';
   w.video.style.display = 'none';
   w.pageBtn.style.display = '';
   w.el.insertBefore(wv, w.el.firstChild);
@@ -509,6 +583,7 @@ function startPage(w, url, gen) {
   };
   wv.addEventListener('dom-ready', () => {
     w.pageReady = true;
+    if (!w.pageFocus && !w.ready) { w.ready = true; overlay(w, null); }
     applyAudio(w);
     if (!w.pageTimer) w.pageTimer = setInterval(tick, 2000);
     tick();
@@ -529,7 +604,7 @@ function togglePageFocus(w) {
 function addTile(key, { quiet = false } = {}) {
   if (state.watching.some(w => w.key === key)) return;
   if (state.watching.length >= MAX_TILES) { toast(`Multiview holds up to ${MAX_TILES} channels. Remove one first.`); return; }
-  const c = state.byKey.get(key);
+  const c = channelFor(key);
   if (!c) return;
   const video = el('video', { playsinline: true, muted: true, autoplay: true });
   video.muted = true;
@@ -543,13 +618,14 @@ function addTile(key, { quiet = false } = {}) {
   w.el = el('div', { class: 'tile', onclick: () => setAudio(w.key), ondblclick: () => toggleFullscreen(w) },
     video,
     el('div', { class: 'bar' },
-      el('span', { class: 'name' }, `${c.name} · ${c.sourceName}`),
+      w.nameEl = el('span', { class: 'name' }, `${c.name} · ${c.sourceName}`),
       w.audioBtn,
       w.slider,
       w.pageBtn = el('button', { title: 'Show the whole page (to use its controls)', style: 'display:none', onclick: e => { e.stopPropagation(); togglePageFocus(w); } }, '▣'),
       el('button', { title: 'Reload', onclick: e => { e.stopPropagation(); w.rescanned = false; startPlayback(w); } }, '↻'),
       el('button', { title: 'Full screen', onclick: e => { e.stopPropagation(); toggleFullscreen(w); } }, '⛶'),
       el('button', { title: 'Open on the service website', onclick: e => { e.stopPropagation(); api.openExternal(c.webUrl); } }, '↗'),
+      c.vodChannel ? el('button', { title: 'Skip to the next video', onclick: e => { e.stopPropagation(); advanceChannel(w); } }, '⏭') : null,
       el('button', { title: 'Remove', onclick: e => { e.stopPropagation(); removeTile(w.key); } }, '✕')));
   state.watching.push(w);
   $('#grid').append(w.el);
@@ -568,6 +644,7 @@ function removeTile(key) {
   if (!w.muted && !anyAudible() && state.watching[0]) setAudio(state.watching[0].key);
   updateWatchUi();
   renderCatalog();
+  if (isVodKey(key)) { state.vodItems.delete(key); renderVodGrid(); }
 }
 
 function toggleFullscreen(w) {
@@ -575,11 +652,13 @@ function toggleFullscreen(w) {
   else w.el.requestFullscreen().catch(() => {});
 }
 
+// Read before the first save below, which would overwrite it.
+const savedWatching = store.get('watching', []);
 let restored = false;
 function restoreWatching() {
   if (restored) return;
   restored = true;
-  const keys = store.get('watching', []).filter(k => state.byKey.has(k) && state.byKey.get(k).playable);
+  const keys = savedWatching.filter(k => channelFor(k) && channelFor(k).playable);
   for (const k of keys) addTile(k, { quiet: true });
   if (keys.length) renderCatalog();
 }
@@ -842,6 +921,239 @@ $('#siteForm').addEventListener('submit', async e => {
     renderSites();
   }
 });
+
+/* ---------- On Demand ----------
+   Movies and episodes from public catalogs. Internet Archive and Pluto TV
+   play in the app, Plex plays in its own web player inside a tile, and Tubi
+   titles open on tubitv.com (Tubi uses DRM). */
+const vod = {
+  providers: [], provider: null, collections: [], collection: null,
+  mode: 'browse', query: '', page: 1, items: [], hasMore: false, loading: false,
+  series: null, saved: null, token: 0,
+};
+
+async function initVod() {
+  if (vod.providers.length) return;
+  try { vod.providers = await api.vodProviders(); } catch (e) { $('#vodStatus').textContent = `Could not load: ${e.message}`; return; }
+  const last = store.get('vodProvider', 'archive');
+  selectVodProvider(vod.providers.some(p => p.id === last) ? last : vod.providers[0].id);
+}
+
+const vodProv = () => vod.providers.find(p => p.id === vod.provider) || {};
+
+function renderVodSources() {
+  $('#vodSources').replaceChildren(...vod.providers.map(p => el('li', {}, el('button', {
+    class: `filter ${p.id === vod.provider ? 'active' : ''}`, onclick: () => selectVodProvider(p.id),
+  }, el('span', {}, p.name)))));
+  $('#vodNote').textContent = vodProv().note || '';
+  $('#vodNote').style.display = vodProv().note ? '' : 'none';
+}
+
+async function selectVodProvider(id) {
+  vod.provider = id;
+  store.set('vodProvider', id);
+  vod.collections = [];
+  vod.series = null;
+  vod.collection = null;
+  showChannelButton();
+  renderVodSources();
+  renderVodCollections();
+  $('#vodStatus').textContent = 'Loading collections…';
+  $('#vodGrid').replaceChildren();
+  try { vod.collections = await api.vodCollections(id); } catch (e) {
+    if (vod.provider === id) $('#vodStatus').textContent = `Could not load ${vodProv().name}: ${e.message}`;
+    return;
+  }
+  if (vod.provider !== id) return;
+  renderVodCollections();
+  const q = $('#vodQuery').value.trim();
+  if (q) return vodSearch(q);
+  if (vod.collections[0]) selectVodCollection(vod.collections[0].id);
+  else $('#vodStatus').textContent = 'This source has no collections right now.';
+}
+
+function renderVodCollections() {
+  const prov = vodProv();
+  $('#vodCollections').replaceChildren(...vod.collections.map(c => el('li', { class: 'vod-coll' },
+    el('button', {
+      class: `filter ${vod.mode === 'browse' && c.id === vod.collection ? 'active' : ''}`,
+      onclick: () => { $('#vodQuery').value = ''; selectVodCollection(c.id); },
+    }, el('span', {}, c.name)),
+    prov.canPlayCollectionAsChannel ? el('button', {
+      class: 'icon-btn', title: `Play ${c.name} back to back as a channel in Multiview`,
+      onclick: () => addCollectionChannel(c),
+    }, '📺') : null)));
+}
+
+function selectVodCollection(id) {
+  vod.mode = 'browse';
+  vod.collection = id;
+  vod.series = null;
+  renderVodCollections();
+  loadVodList(true);
+}
+
+function vodSearch(q) {
+  vod.mode = 'search';
+  vod.query = q;
+  vod.series = null;
+  renderVodCollections();
+  loadVodList(true);
+}
+
+async function loadVodList(reset) {
+  const token = ++vod.token;
+  if (reset) { vod.page = 1; vod.items = []; $('#vodGrid').replaceChildren(); }
+  else vod.page++;
+  vod.loading = true;
+  $('#vodBack').style.display = 'none';
+  $('#vodMore').style.display = 'none';
+  showChannelButton();
+  const prov = vodProv();
+  const coll = vod.collections.find(c => c.id === vod.collection);
+  $('#vodStatus').textContent = vod.mode === 'search' ? `Searching ${prov.name} for "${vod.query}"…` : `Loading ${coll ? coll.name : ''}…`;
+  let res;
+  try {
+    res = vod.mode === 'search'
+      ? await api.vodSearch(vod.provider, vod.query, vod.page)
+      : await api.vodBrowse(vod.provider, vod.collection, vod.page);
+  } catch (e) {
+    if (token === vod.token) $('#vodStatus').textContent = `Could not load from ${prov.name}: ${e.message}`;
+    vod.loading = false;
+    return;
+  }
+  if (token !== vod.token) return;
+  vod.loading = false;
+  const seen = new Set(vod.items.map(i => i.id));
+  const fresh = (res.items || []).filter(i => !seen.has(i.id));
+  vod.items.push(...fresh);
+  vod.hasMore = !!res.hasMore && fresh.length > 0;
+  const n = vod.items.length;
+  $('#vodStatus').textContent = vod.mode === 'search'
+    ? (n ? `${n} result${n === 1 ? '' : 's'} on ${prov.name} for "${vod.query}"` : `Nothing found on ${prov.name} for "${vod.query}".`)
+    : `${n}${vod.hasMore ? '+' : ''} titles in ${coll ? coll.name : 'this collection'}`;
+  const frag = document.createDocumentFragment();
+  fresh.forEach(i => frag.append(vodCard(i)));
+  $('#vodGrid').append(frag);
+  $('#vodMore').style.display = vod.hasMore ? '' : 'none';
+}
+
+const vodKey = item => `vod:${item.source}:${item.id}`;
+
+function vodCard(item) {
+  const prov = vod.providers.find(p => p.id === item.source) || {};
+  const art = el('div', { class: `art ${item.imageShape === 'wide' ? 'wide' : 'poster'}` });
+  const fallback = () => el('span', { class: 'fallback' }, initials(item.title || '?'));
+  if (item.image) {
+    const img = el('img', { src: item.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+    img.addEventListener('error', () => img.replaceWith(fallback()));
+    art.append(img);
+  } else art.append(fallback());
+  art.append(el('span', { class: `badge ${item.source}` }, item.sourceName));
+  const seriesWithEpisodes = item.type === 'series' && prov.hasEpisodes;
+  if (item.opensInBrowser) art.append(el('span', { class: 'badge web', title: 'Plays on the service website' }, 'Opens in browser'));
+  else if (item.playsInPage) art.append(el('span', { class: 'badge web', title: "Plays in the service's own web player inside the tile" }, 'Web player'));
+
+  let main;
+  if (seriesWithEpisodes) main = el('button', { class: 'btn', onclick: () => openSeries(item) }, 'Episodes');
+  else if (item.playable) {
+    const watching = state.watching.some(w => w.key === vodKey(item));
+    main = el('button', { class: `btn ${watching ? 'added' : ''}`, onclick: () => playVod(item) }, watching ? '✓ Playing' : item.type === 'series' ? '▶ Open' : '▶ Play');
+  } else main = el('button', { class: 'btn', onclick: () => api.openExternal(item.webUrl) }, `Open on ${item.sourceName} ↗`);
+
+  return el('div', { class: 'card vod-card', 'data-vod': vodKey(item) },
+    art,
+    el('div', { class: 'body' },
+      el('div', { class: 'title', title: item.title }, item.title),
+      el('div', { class: 'sub', title: item.description || '' }, item.subtitle || (item.type === 'series' ? 'Series' : ''))),
+    el('div', { class: 'actions' },
+      main,
+      item.playable || seriesWithEpisodes ? el('button', { class: 'btn secondary', title: `Open on ${item.sourceName}`, onclick: () => api.openExternal(item.webUrl) }, '↗') : null));
+}
+
+function playVod(item) {
+  const key = vodKey(item);
+  if (!state.watching.some(w => w.key === key)) {
+    state.vodItems.set(key, { key, name: item.showTitle ? `${item.showTitle} ${item.title}` : item.title, sourceName: item.sourceName, webUrl: item.webUrl, playable: true, vod: item });
+    addTile(key, { quiet: true });
+    if (!state.watching.some(w => w.key === key)) { state.vodItems.delete(key); return; } // Multiview is full
+    toast(`Playing ${item.title}`);
+  }
+  renderVodGrid();
+  showView('watch');
+}
+
+function addCollectionChannel(c) {
+  const key = `vodch:${vod.provider}:${c.id}`;
+  if (!state.watching.some(w => w.key === key)) {
+    state.vodItems.set(key, { key, name: `${c.name} channel`, sourceName: vodProv().name, webUrl: 'https://archive.org', playable: true, vodChannel: { source: vod.provider, collection: c.id } });
+    addTile(key, { quiet: true });
+    if (!state.watching.some(w => w.key === key)) { state.vodItems.delete(key); return; }
+    toast(`${c.name} is playing back to back. Use ⏭ on the tile to skip.`);
+  }
+  showView('watch');
+}
+
+// Refresh the Play / Playing buttons after Multiview changes.
+function renderVodGrid() {
+  document.querySelectorAll('#vodGrid .vod-card[data-vod]').forEach(card => {
+    const item = vod.items.find(i => vodKey(i) === card.dataset.vod) ||
+      (vod.series && vod.series.all.find(i => vodKey(i) === card.dataset.vod));
+    if (item) card.replaceWith(vodCard(item));
+  });
+}
+
+function showChannelButton() {
+  const on = vodProv().canPlayCollectionAsChannel && vod.mode === 'browse' && !vod.series && vod.collection;
+  $('#vodChannel').style.display = on ? '' : 'none';
+}
+$('#vodChannel').addEventListener('click', () => {
+  const c = vod.collections.find(x => x.id === vod.collection);
+  if (c) addCollectionChannel(c);
+});
+
+async function openSeries(item) {
+  const token = ++vod.token;
+  vod.series = { item, all: [] };
+  showChannelButton();
+  $('#vodMore').style.display = 'none';
+  $('#vodBack').style.display = '';
+  $('#vodStatus').textContent = `Loading episodes of ${item.title}…`;
+  const grid = $('#vodGrid');
+  grid.replaceChildren();
+  let seasons;
+  try { seasons = await api.vodEpisodes(item); } catch (e) {
+    if (token === vod.token) $('#vodStatus').textContent = `Could not load episodes: ${e.message}`;
+    return;
+  }
+  if (token !== vod.token) return;
+  const total = seasons.reduce((n, s) => n + s.items.length, 0);
+  $('#vodStatus').textContent = total ? `${item.title} · ${total} episodes` : `${item.title} has no free episodes right now.`;
+  for (const s of seasons) {
+    if (!s.items.length) continue;
+    vod.series.all.push(...s.items);
+    grid.append(el('h3', { class: 'vod-season' }, s.name));
+    s.items.forEach(e => grid.append(vodCard(e)));
+  }
+}
+
+$('#vodBack').addEventListener('click', () => {
+  vod.series = null;
+  vod.token++;
+  $('#vodBack').style.display = 'none';
+  $('#vodGrid').replaceChildren(...vod.items.map(vodCard));
+  showChannelButton();
+  $('#vodMore').style.display = vod.hasMore ? '' : 'none';
+  const coll = vod.collections.find(c => c.id === vod.collection);
+  $('#vodStatus').textContent = vod.mode === 'search' ? `${vod.items.length} results for "${vod.query}"` : `${vod.items.length}${vod.hasMore ? '+' : ''} titles in ${coll ? coll.name : 'this collection'}`;
+});
+$('#vodMore').addEventListener('click', () => { if (!vod.loading) loadVodList(false); });
+$('#vodSearchForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const q = $('#vodQuery').value.trim();
+  if (q) vodSearch(q); else if (vod.collection) selectVodCollection(vod.collection);
+});
+$('#vodQuery').addEventListener('search', () => { if (!$('#vodQuery').value && vod.mode === 'search' && vod.collection) selectVodCollection(vod.collection); });
 
 updateWatchUi();
 renderSites();

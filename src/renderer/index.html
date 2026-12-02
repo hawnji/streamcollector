@@ -11,8 +11,9 @@
   <header class="topbar">
     <div class="brand"><span class="logo-dot"></span>Stream Collector</div>
     <nav class="tabs">
-      <button class="tab active" data-view="browse">Browse</button>
+      <button class="tab active" data-view="browse">Live</button>
       <button class="tab" data-view="guide">Guide</button>
+      <button class="tab" data-view="ondemand">On Demand</button>
       <button class="tab" data-view="watch">Multiview <span id="watchCount" class="pill">0</span></button>
     </nav>
     <input id="search" type="search" placeholder="Search channels, shows, categories…" autocomplete="off">
@@ -70,6 +71,29 @@
       </div>
     </section>
 
+    <section id="ondemand" class="view">
+      <aside class="sidebar">
+        <h3>Sources</h3>
+        <ul id="vodSources" class="filter-list"></ul>
+        <p id="vodNote" class="muted small vod-note"></p>
+        <h3>Collections</h3>
+        <ul id="vodCollections" class="filter-list categories"></ul>
+      </aside>
+      <div class="catalog-wrap">
+        <div class="catalog-bar">
+          <button id="vodBack" class="ghost small" style="display:none">← Back</button>
+          <form id="vodSearchForm" class="vod-search">
+            <input id="vodQuery" type="search" placeholder="Search movies and shows…" autocomplete="off">
+            <button type="submit" class="btn">Search</button>
+          </form>
+          <div id="vodStatus" class="status-line">Pick a source.</div>
+          <button id="vodChannel" class="ghost small" style="display:none" title="Play this collection back to back, like a TV channel, in Multiview">📺 Play as a channel</button>
+        </div>
+        <div id="vodGrid" class="catalog vod"></div>
+        <div class="vod-more"><button id="vodMore" class="ghost" style="display:none">Load more</button></div>
+      </div>
+    </section>
+
     <section id="watch" class="view">
       <div class="watch-toolbar">
         <span class="label">Layout</span>
@@ -92,7 +116,7 @@
       <div id="grid" class="grid"></div>
       <div id="emptyWatch" class="empty">
         <p>Nothing playing yet.</p>
-        <p class="muted">Go to <b>Browse</b> and press <b>＋ Watch</b> on up to 9 channels.</p>
+        <p class="muted">Go to <b>Live</b> and press <b>＋ Watch</b> on up to 9 channels, or play something from <b>On Demand</b>.</p>
       </div>
     </section>
   </main>

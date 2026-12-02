@@ -2,8 +2,10 @@
 
 A Windows app that puts the free live TV channels from **Pluto TV**, **Tubi** and **Plex** into one searchable catalog, and lets you watch up to **9 channels at once** in a grid.
 
-- **Browse** every channel in one place, as blocks or as a list (switch with **▦ Blocks / ☰ List** above the channels; the app remembers your choice). Filter by source, category or favorites, and search by channel name, category or what's on now.
+- **Live**: every channel in one place, as blocks or as a list (switch with **▦ Blocks / ☰ List** above the channels; the app remembers your choice). Filter by source, category or favorites, and search by channel name, category or what's on now.
 - **What's on**: every channel shows the program on now (and, in the list view, what's next). Pluto TV and Tubi publish schedules for all their channels; Plex's public page only includes schedules for some channels, and added sites have none.
+- **On Demand**: movies and episodes you pick yourself, with a search box and collections for each source. Press **▶ Play** to start a title in a Multiview tile, with a seek bar to pause, skip around or replay it. Series from Pluto TV have an **Episodes** button. See "On Demand sources" below for what plays where.
+- **Collection channels**: any Internet Archive collection (Feature Films, Classic TV, cartoons and more) can play back to back like a TV channel. Press 📺 next to a collection, or **📺 Play as a channel** above it. The tile moves to the next video when one ends, ⏭ skips ahead, and the app remembers where each channel was.
 - **Guide**: a TV-style schedule for the next 6 hours, one row per channel, with a red line at the current time. Filter by source or category, search with the box at the top, and click a program to watch that channel.
 - **Multiview**: press **＋ Watch** on channels and switch to the Multiview tab. Click a tile to hear it (only one plays sound at a time). Double-click a tile for full screen. Pick a layout (Auto, 1, 2, 2×2, 3×2, 3×3).
 - **Volume**: every Multiview tile has its own mute button and volume slider, so you can hear several channels at once at different levels. Clicking a tile still plays only that one. Volumes are remembered per channel. The **master volume** slider in the Multiview toolbar raises or lowers every tile at once (each tile keeps its own level relative to it), and its speaker button mutes everything.
@@ -36,6 +38,15 @@ The app only uses the public, no-login guides that each service's own website us
 | Tubi | The channel list on tubitv.com/live and Tubi's public programming feed | Channels without DRM play in the app. DRM-protected channels open on tubitv.com |
 | Plex | The channel list on Plex's public live TV page (watch.plex.tv/live-tv) | Yes, in Plex's own web player. Each Plex tile loads the channel's watch.plex.tv page and zooms its video to fill the tile (press ▣ on the tile to see the whole page). Plex's ads play as usual |
 
+### On Demand sources
+
+| Source | How titles are listed | Plays in the app? |
+|---|---|---|
+| Internet Archive | archive.org's public search and metadata, limited to its film, TV, cartoon, silent film and Prelinger collections (public-domain and freely licensed) | Yes, as plain video files |
+| Pluto TV | Pluto's public on-demand catalog (the same one pluto.tv uses), with search and episodes | Yes, movies and episodes (ads included, as on Pluto) |
+| Plex | The titles on Plex's public "Free to watch" and category pages. Search looks through those pages, so it finds fewer titles than Plex's own search | In Plex's own web player inside the tile (ads included). Shows open their Plex page in the tile so you can pick an episode |
+| Tubi | The titles on Tubi's public category and search pages | No. Tubi protects its on-demand videos with DRM, so these titles say **Opens in browser** and open on tubitv.com |
+
 Things to know:
 
 - **Your country matters.** Each service decides what's available where. Tubi live TV only works in some countries. If a source can't be reached, its dot in the sidebar turns red with the reason, and the app keeps showing the last list it loaded.
@@ -66,7 +77,7 @@ Only add sources you are allowed to watch: official free channels, public broadc
 ```
 npm install
 npm start          # run the app
-npm test           # offline tests for the adapters and the site scanner
+npm test           # offline tests for the live and on-demand sources and the site scanner
 npm run dist       # build installer + portable exe into dist/
 ```
 
@@ -74,6 +85,7 @@ Code layout:
 
 - `src/main.js`: Electron main process. Window, settings, and the network rules (adds Plex's guest token to plex.tv requests, and lets the local UI read stream playlists).
 - `src/scan/`: the site scanner (`siteScan.js`: stream detection, same-site links, robots.txt; `pageLoader.js`: hidden browser window)
+- `src/vod/`: On Demand sources (`archive.js`, `pluto.js`, `plex.js`, `tubi.js`) and `index.js`, which the main process uses to list, search and play titles.
 - `src/sources/`: one adapter per service (`pluto.js`, `tubi.js`, `plex.js`, `sites.js` for My sites) plus `index.js`, which loads built-in and plug-in sources, caches the catalog, and keeps the last good list when a source fails.
 - `src/renderer/`: the UI (plain HTML/CSS/JS) and the multiview player, built on hls.js.
 

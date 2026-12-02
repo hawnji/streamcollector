@@ -4,6 +4,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const util = require('./sources/util');
 const { Registry } = require('./sources');
+const { VodRegistry } = require('./vod');
 
 function jsonFile(file) {
   return {
@@ -78,6 +79,8 @@ function createWindow() {
 }
 
 if (process.env.SC_USER_DATA) app.setPath('userData', process.env.SC_USER_DATA);
+// Lets automated UI tests swap in canned network responses.
+if (process.env.SC_TEST_HOOKS) global.scTest = { util };
 
 // Page tiles load a service's own website. Lock them down: no Node, no
 // preload, sandboxed, their own cookie jar, web addresses only, no pop-ups.
@@ -151,6 +154,16 @@ app.whenReady().then(() => {
   ipcMain.handle('stream:rescan', (_e, key) => queued(async () => {
     try { return await registry.rescan(key); } catch (err) { ctx.log(`Rescan failed: ${err.message}`); return null; }
   }));
+
+  // On Demand: movies and episodes from public catalogs.
+  const vod = new VodRegistry(ctx);
+  ipcMain.handle('vod:providers', () => vod.list());
+  ipcMain.handle('vod:collections', (_e, id) => vod.collections(id));
+  ipcMain.handle('vod:browse', (_e, id, coll, page) => vod.browse(id, coll, page));
+  ipcMain.handle('vod:search', (_e, id, q, page) => vod.search(id, q, page));
+  ipcMain.handle('vod:episodes', (_e, item) => vod.episodes(item));
+  ipcMain.handle('vod:resolve', (_e, item) => vod.resolve(item));
+  ipcMain.handle('vod:channelItem', (_e, id, coll, index) => vod.channelItem(id, coll, index));
 
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

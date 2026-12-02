@@ -12,6 +12,13 @@ contextBridge.exposeInMainWorld('api', {
   addSite: (url, followLinks) => ipcRenderer.invoke('sites:add', url, followLinks),
   rescanSite: id => ipcRenderer.invoke('sites:rescan', id),
   removeSite: id => ipcRenderer.invoke('sites:remove', id),
+  vodProviders: () => ipcRenderer.invoke('vod:providers'),
+  vodCollections: id => ipcRenderer.invoke('vod:collections', id),
+  vodBrowse: (id, coll, page) => ipcRenderer.invoke('vod:browse', id, coll, page),
+  vodSearch: (id, q, page) => ipcRenderer.invoke('vod:search', id, q, page),
+  vodEpisodes: item => ipcRenderer.invoke('vod:episodes', item),
+  vodResolve: item => ipcRenderer.invoke('vod:resolve', item),
+  vodChannelItem: (id, coll, index) => ipcRenderer.invoke('vod:channelItem', id, coll, index),
   onScanProgress: fn => {
     const h = (_e, msg) => fn(msg);
     ipcRenderer.on('scan:progress', h);
