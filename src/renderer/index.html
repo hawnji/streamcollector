@@ -41,7 +41,13 @@
       </aside>
 
       <div class="catalog-wrap">
-        <div id="catalogStatus" class="status-line">Loading channels…</div>
+        <div class="catalog-bar">
+          <div id="catalogStatus" class="status-line">Loading channels…</div>
+          <div class="seg" id="viewSeg" role="group" aria-label="Catalog layout">
+            <button data-mode="grid" title="Show channels as blocks">▦ Blocks</button>
+            <button data-mode="list" title="Show channels as a list">☰ List</button>
+          </div>
+        </div>
         <div id="catalog" class="catalog"></div>
       </div>
     </section>
@@ -57,7 +63,7 @@
           <button data-layout="6">3×2</button>
           <button data-layout="9">3×3</button>
         </div>
-        <span class="hint">Click a tile to hear it. Double-click for full screen.</span>
+        <span class="hint">Click a tile to hear only that one. Use each tile's 🔊 and slider to mix several. Double-click for full screen.</span>
         <button id="clearAll" class="ghost">Clear all</button>
       </div>
       <div id="grid" class="grid"></div>

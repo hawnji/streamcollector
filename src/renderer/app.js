@@ -146,6 +146,7 @@ function channelCard(c) {
     el('div', { class: 'body' },
       el('div', { class: 'title', title: c.name }, c.number ? `${c.number} · ${c.name}` : c.name),
       el('div', { class: 'sub' }, c.category),
+      el('div', { class: 'srcline' }, [c.sourceName, c.playsInPage ? 'Web player' : null, !c.playable ? (c.drm ? 'Protected, opens in browser' : 'Opens in browser') : null].filter(Boolean).join(' · ')),
       c.nowPlaying ? el('div', { class: 'now', title: c.nowPlaying }, c.nowPlaying) : null),
     el('div', { class: 'actions' },
       actions,
@@ -220,15 +221,45 @@ document.querySelectorAll('#layoutSeg button').forEach(b => {
   });
 });
 
+/* ---------- Sound ----------
+   Each tile has its own mute button and volume slider, so several channels
+   can be heard at once. Clicking a tile "solos" it (mutes the others). */
+const volumes = store.get('volumes', {}); // channel key -> 0..1, remembered
+const anyAudible = except => state.watching.some(x => x !== except && !x.muted);
+const volumeScript = v => `document.querySelectorAll('video,audio').forEach(m => { m.volume = ${v}; }); true`;
+
+function applyAudio(w) {
+  const on = !w.muted;
+  w.video.muted = !on;
+  w.video.volume = w.volume;
+  if (w.webview && w.pageReady) {
+    try { w.webview.setAudioMuted(!on); } catch (_) {}
+    w.webview.executeJavaScript(volumeScript(w.volume)).catch(() => {});
+  }
+  w.el.classList.toggle('audio', on);
+  w.audioBtn.textContent = !on || w.volume === 0 ? '🔇' : w.volume < 0.5 ? '🔉' : '🔊';
+  w.audioBtn.title = on ? 'Mute this channel' : 'Unmute this channel';
+  w.slider.value = String(Math.round(w.volume * 100));
+}
+
+// Solo: hear only this tile (null mutes everything).
 function setAudio(key) {
   state.audioKey = key;
-  for (const w of state.watching) {
-    const on = w.key === key;
-    w.video.muted = !on;
-    if (w.webview && w.pageReady) { try { w.webview.setAudioMuted(!on); } catch (_) {} }
-    w.el.classList.toggle('audio', on);
-    w.audioBtn.textContent = on ? '🔊' : '🔇';
-  }
+  for (const w of state.watching) { w.muted = w.key !== key; applyAudio(w); }
+}
+
+function toggleMute(w) {
+  w.muted = !w.muted;
+  if (!w.muted && w.volume === 0) w.volume = 0.5;
+  applyAudio(w);
+}
+
+function setVolume(w, v) {
+  w.volume = Math.max(0, Math.min(1, v));
+  volumes[w.key] = w.volume;
+  store.set('volumes', volumes);
+  if (w.volume > 0) w.muted = false; // moving the slider turns the sound on
+  applyAudio(w);
 }
 
 function overlay(w, content) {
@@ -239,7 +270,7 @@ function overlay(w, content) {
 function showFallback(w, reason) {
   const c = state.byKey.get(w.key);
   // Hand the sound to a tile that is actually playing.
-  if (state.audioKey === w.key) {
+  if (!w.muted && !anyAudible(w)) {
     const other = state.watching.find(x => x !== w && x.ready);
     if (other) setAudio(other.key);
   }
@@ -277,8 +308,8 @@ async function startPlayback(w) {
     w.ready = true;
     w.rescanned = false;
     // If the tile that has the sound failed, give the sound to this one.
-    const cur = state.watching.find(x => x.key === state.audioKey);
-    if (!cur || (!cur.ready && !cur.hls)) setAudio(w.key);
+    const heard = state.watching.filter(x => !x.muted);
+    if (!heard.length || heard.every(x => !x.ready && !x.hls && !x.webview)) setAudio(w.key);
   };
   video.addEventListener('playing', onPlaying, { once: true });
 
@@ -394,6 +425,8 @@ function startPage(w, url, gen) {
     if (w.webview !== wv || w.gen !== gen) return;
     let status = 'none';
     try { status = await wv.executeJavaScript(focusScript(w.pageFocus)); } catch (_) { return; }
+    // Web players sometimes reset their volume; keep the tile's setting.
+    if (!w.muted && w.volume < 1) wv.executeJavaScript(volumeScript(w.volume)).catch(() => {});
     if (status === 'playing' && !w.ready) {
       w.ready = true;
       w.rescanned = false;
@@ -407,7 +440,7 @@ function startPage(w, url, gen) {
   };
   wv.addEventListener('dom-ready', () => {
     w.pageReady = true;
-    try { wv.setAudioMuted(state.audioKey !== w.key); } catch (_) {}
+    applyAudio(w);
     if (!w.pageTimer) w.pageTimer = setInterval(tick, 2000);
     tick();
   });
@@ -432,12 +465,18 @@ function addTile(key, { quiet = false } = {}) {
   const video = el('video', { playsinline: true, muted: true, autoplay: true });
   video.muted = true;
   const w = { key, video, hls: null, ready: false };
-  w.audioBtn = el('button', { title: 'Listen to this channel', onclick: e => { e.stopPropagation(); setAudio(w.key === state.audioKey ? null : w.key); } }, '🔇');
+  w.volume = typeof volumes[key] === 'number' ? volumes[key] : 1;
+  w.muted = true;
+  w.audioBtn = el('button', { onclick: e => { e.stopPropagation(); toggleMute(w); } }, '🔇');
+  w.slider = el('input', { type: 'range', min: '0', max: '100', step: '1', class: 'vol', title: 'Volume',
+    oninput: e => { e.stopPropagation(); setVolume(w, Number(e.target.value) / 100); },
+    onclick: e => e.stopPropagation(), ondblclick: e => e.stopPropagation() });
   w.el = el('div', { class: 'tile', onclick: () => setAudio(w.key), ondblclick: () => toggleFullscreen(w) },
     video,
     el('div', { class: 'bar' },
       el('span', { class: 'name' }, `${c.name} · ${c.sourceName}`),
       w.audioBtn,
+      w.slider,
       w.pageBtn = el('button', { title: 'Show the whole page (to use its controls)', style: 'display:none', onclick: e => { e.stopPropagation(); togglePageFocus(w); } }, '▣'),
       el('button', { title: 'Reload', onclick: e => { e.stopPropagation(); w.rescanned = false; startPlayback(w); } }, '↻'),
       el('button', { title: 'Full screen', onclick: e => { e.stopPropagation(); toggleFullscreen(w); } }, '⛶'),
@@ -445,7 +484,7 @@ function addTile(key, { quiet = false } = {}) {
       el('button', { title: 'Remove', onclick: e => { e.stopPropagation(); removeTile(w.key); } }, '✕')));
   state.watching.push(w);
   $('#grid').append(w.el);
-  if (!state.audioKey) setAudio(key); else setAudio(state.audioKey);
+  if (!anyAudible(w)) setAudio(key); else applyAudio(w);
   updateWatchUi();
   startPlayback(w);
   if (!quiet) { toast(`Added ${c.name} to Multiview`); renderCatalog(); }
@@ -457,7 +496,7 @@ function removeTile(key) {
   const [w] = state.watching.splice(idx, 1);
   destroyPlayer(w);
   w.el.remove();
-  if (state.audioKey === key) setAudio(state.watching[0] ? state.watching[0].key : null);
+  if (!w.muted && !anyAudible() && state.watching[0]) setAudio(state.watching[0].key);
   updateWatchUi();
   renderCatalog();
 }
@@ -477,6 +516,16 @@ function restoreWatching() {
 }
 
 $('#clearAll').addEventListener('click', () => [...state.watching].forEach(w => removeTile(w.key)));
+
+/* ---------- Blocks / List view ---------- */
+function setCatalogMode(mode) {
+  state.catalogMode = mode === 'list' ? 'list' : 'grid';
+  store.set('catalogMode', state.catalogMode);
+  $('#catalog').classList.toggle('list', state.catalogMode === 'list');
+  document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === state.catalogMode));
+}
+document.querySelectorAll('#viewSeg button').forEach(b => b.addEventListener('click', () => setCatalogMode(b.dataset.mode)));
+setCatalogMode(store.get('catalogMode', 'grid'));
 
 /* ---------- Search, filters, misc ---------- */
 let searchTimer;

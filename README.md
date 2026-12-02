@@ -2,8 +2,9 @@
 
 A Windows app that puts the free live TV channels from **Pluto TV**, **Tubi** and **Plex** into one searchable catalog, and lets you watch up to **9 channels at once** in a grid.
 
-- **Browse** every channel in one place. Filter by source, category or favorites, and search by channel name, category or what's on now.
+- **Browse** every channel in one place, as blocks or as a list (switch with **▦ Blocks / ☰ List** above the channels; the app remembers your choice). Filter by source, category or favorites, and search by channel name, category or what's on now.
 - **Multiview**: press **＋ Watch** on channels and switch to the Multiview tab. Click a tile to hear it (only one plays sound at a time). Double-click a tile for full screen. Pick a layout (Auto, 1, 2, 2×2, 3×2, 3×3).
+- **Volume**: every Multiview tile has its own mute button and volume slider, so you can hear several channels at once at different levels. Clicking a tile still plays only that one. Volumes are remembered per channel.
 - **Web player tiles**: channels marked **Web player** (Plex, and added sites whose stream only plays on their own page) load the service's own page in the tile, zoomed to its video. Press ▣ on the tile to see and click the whole page, and press it again to zoom back to the video.
 - **Open in browser**: every channel has a ↗ button that opens it on the service's own website. Channels the app can't play itself (for example DRM-protected Tubi channels) say **Protected** or **Browser** and open there instead.
 - Your favorites, the channels in your Multiview and your layout are remembered between runs.
