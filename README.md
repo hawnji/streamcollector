@@ -75,4 +75,4 @@ Code layout:
 
 ## Downloads and automatic builds
 
-Every push to `main` builds the app on GitHub (Actions → "Build Windows app"), and the `.exe` files are attached to that run. Pushing a version tag such as `v1.1.0` also publishes a GitHub Release with the installer and the portable app. Download the latest from the repository's **Releases** page.
+Every push to `main` builds the app on GitHub (Actions → "Build Windows app"), and the `.exe` files are attached to that run. When the version in `package.json` changes (for example to 1.2.0), that build is also published as a GitHub Release (tag `v1.2.0`) with the installer and the portable app. Download the latest from the repository's **Releases** page.
