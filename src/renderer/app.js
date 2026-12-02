@@ -267,15 +267,19 @@ document.querySelectorAll('#layoutSeg button').forEach(b => {
    can be heard at once. Clicking a tile "solos" it (mutes the others). */
 const volumes = store.get('volumes', {}); // channel key -> 0..1, remembered
 const anyAudible = except => state.watching.some(x => x !== except && !x.muted);
+// Master volume scales every tile; master mute silences all of them.
+const master = { volume: store.get('masterVolume', 1), muted: store.get('masterMuted', false) };
 const volumeScript = v => `document.querySelectorAll('video,audio').forEach(m => { m.volume = ${v}; }); true`;
 
 function applyAudio(w) {
   const on = !w.muted;
-  w.video.muted = !on;
-  w.video.volume = w.volume;
+  const heard = on && !master.muted;
+  const level = w.volume * master.volume;
+  w.video.muted = !heard;
+  w.video.volume = level;
   if (w.webview && w.pageReady) {
-    try { w.webview.setAudioMuted(!on); } catch (_) {}
-    w.webview.executeJavaScript(volumeScript(w.volume)).catch(() => {});
+    try { w.webview.setAudioMuted(!heard); } catch (_) {}
+    w.webview.executeJavaScript(volumeScript(level)).catch(() => {});
   }
   w.el.classList.toggle('audio', on);
   w.audioBtn.textContent = !on || w.volume === 0 ? '🔇' : w.volume < 0.5 ? '🔉' : '🔊';
@@ -288,6 +292,30 @@ function setAudio(key) {
   state.audioKey = key;
   for (const w of state.watching) { w.muted = w.key !== key; applyAudio(w); }
 }
+
+function renderMaster() {
+  $('#masterVol').value = String(Math.round(master.volume * 100));
+  $('#masterPct').textContent = master.muted ? 'Muted' : `${Math.round(master.volume * 100)}%`;
+  $('#masterMute').textContent = master.muted || master.volume === 0 ? '🔇' : master.volume < 0.5 ? '🔉' : '🔊';
+  $('#masterMute').title = master.muted ? 'Unmute all' : 'Mute all';
+  document.querySelector('.master').classList.toggle('off', master.muted);
+  state.watching.forEach(applyAudio);
+}
+$('#masterVol').addEventListener('input', e => {
+  master.volume = Number(e.target.value) / 100;
+  if (master.volume > 0) master.muted = false;
+  store.set('masterVolume', master.volume);
+  store.set('masterMuted', master.muted);
+  renderMaster();
+});
+$('#masterMute').addEventListener('click', () => {
+  master.muted = !master.muted;
+  if (!master.muted && master.volume === 0) master.volume = 0.5;
+  store.set('masterMuted', master.muted);
+  store.set('masterVolume', master.volume);
+  renderMaster();
+});
+renderMaster();
 
 function toggleMute(w) {
   w.muted = !w.muted;
@@ -467,7 +495,7 @@ function startPage(w, url, gen) {
     let status = 'none';
     try { status = await wv.executeJavaScript(focusScript(w.pageFocus)); } catch (_) { return; }
     // Web players sometimes reset their volume; keep the tile's setting.
-    if (!w.muted && w.volume < 1) wv.executeJavaScript(volumeScript(w.volume)).catch(() => {});
+    if (!w.muted && w.volume * master.volume < 1) wv.executeJavaScript(volumeScript(w.volume * master.volume)).catch(() => {});
     if (status === 'playing' && !w.ready) {
       w.ready = true;
       w.rescanned = false;

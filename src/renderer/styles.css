@@ -235,3 +235,10 @@ button.g-name:hover { background: var(--panel-2); }
 .g-none { position: sticky; left: 230px; display: inline-flex; align-items: center; height: 100%; padding-left: 10px; color: var(--muted); font-size: 12px; }
 .g-nowline { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--bad); z-index: 1; pointer-events: none; }
 .g-empty { padding: 30px; color: var(--muted); }
+
+/* Master volume */
+.master { display: flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.master input { width: 130px; accent-color: var(--accent); cursor: pointer; }
+.master .pct { font-size: 12px; color: var(--muted); min-width: 42px; }
+.master.off input { opacity: .5; }
+.icon-btn.big { font-size: 16px; }

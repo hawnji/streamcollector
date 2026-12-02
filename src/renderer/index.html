@@ -82,6 +82,11 @@
           <button data-layout="9">3×3</button>
         </div>
         <span class="hint">Click a tile to hear only that one. Use each tile's 🔊 and slider to mix several. Double-click for full screen.</span>
+        <div class="master" title="Master volume: raises or lowers every tile at once">
+          <button id="masterMute" class="icon-btn big" title="Mute all">🔊</button>
+          <input id="masterVol" type="range" min="0" max="100" step="1" value="100" aria-label="Master volume">
+          <span id="masterPct" class="pct">100%</span>
+        </div>
         <button id="clearAll" class="ghost">Clear all</button>
       </div>
       <div id="grid" class="grid"></div>
