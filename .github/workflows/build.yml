@@ -3,9 +3,13 @@ name: Build Windows app
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish this build as a GitHub release (tag v<package.json version>)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -38,25 +42,20 @@ jobs:
             dist/*.exe
           if-no-files-found: error
 
-      # Each new version in package.json on main gets its own release
-      # (tag v<version>). Bump the version to publish a new release.
-      - name: Check whether this version is already released
+      # Releases are only published by hand: Actions > Build Windows app >
+      # Run workflow, with "Publish this build as a GitHub release" ticked.
+      - name: Read version
         id: ver
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          v="v$(node -p "require('./package.json').version")"
-          echo "tag=$v" >> "$GITHUB_OUTPUT"
-          if gh release view "$v" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+        run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub release
-        if: steps.ver.outputs.new == 'true' || startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.tag || github.ref_name }}
+          tag_name: ${{ steps.ver.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Stream Collector ${{ steps.ver.outputs.tag || github.ref_name }}
+          name: Stream Collector ${{ steps.ver.outputs.tag }}
           files: dist/*.exe
           generate_release_notes: true

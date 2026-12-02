@@ -73,6 +73,6 @@ Code layout:
 - `src/sources/`: one adapter per service (`pluto.js`, `tubi.js`, `plex.js`, `sites.js` for My sites) plus `index.js`, which loads built-in and plug-in sources, caches the catalog, and keeps the last good list when a source fails.
 - `src/renderer/`: the UI (plain HTML/CSS/JS) and the multiview player, built on hls.js.
 
-## Downloads and automatic builds
+## Downloads and builds
 
-Every push to `main` builds the app on GitHub (Actions → "Build Windows app"), and the `.exe` files are attached to that run. When the version in `package.json` changes (for example to 1.2.0), that build is also published as a GitHub Release (tag `v1.2.0`) with the installer and the portable app. Download the latest from the repository's **Releases** page.
+Every push to `main` builds the app on GitHub (Actions → "Build Windows app"), and the `.exe` files are attached to that run for testing. A GitHub Release is only published by hand: open Actions → "Build Windows app" → **Run workflow**, tick **Publish this build as a GitHub release**, and run it. The release is tagged with the version in `package.json`. Download published versions from the repository's **Releases** page.
