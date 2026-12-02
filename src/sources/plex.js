@@ -1,10 +1,11 @@
 // Plex free live TV adapter.
 //
 // Plex now only hands out guest (no account) tokens to its own apps, and its
-// streams need such a token. This app doesn't pretend to be a Plex app, so
-// Plex channels can't play inside Stream Collector. Instead we read the
-// channel list from Plex's public live TV page (watch.plex.tv/live-tv) and
-// each channel opens on watch.plex.tv in your browser.
+// streams need such a token. This app doesn't pretend to be a Plex app.
+// Instead we read the channel list from Plex's public live TV page
+// (watch.plex.tv/live-tv), and each channel plays in a "page tile": Plex's
+// own channel page and player, shown inside the grid. "Open in browser"
+// stays available.
 const { request } = require('./util');
 
 const LIVE_PAGE = 'https://watch.plex.tv/live-tv';
@@ -47,14 +48,14 @@ module.exports = function createPlex(ctx) {
         logo: c.thumb || null,
         description: '',
         nowPlaying: null,
-        playable: false,
-        webOnlyReason: 'Plex only plays its free channels in its own apps and website',
+        playable: true,
+        playsInPage: true,
         webUrl: `https://watch.plex.tv/live-tv/channel/${c.slug}`,
       }));
     },
 
     async resolveStream(channel) {
-      return { type: 'web', url: channel.webUrl, reason: channel.webOnlyReason };
+      return { type: 'page', url: channel.webUrl };
     },
   };
 };

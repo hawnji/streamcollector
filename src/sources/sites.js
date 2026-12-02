@@ -112,11 +112,16 @@ module.exports = function createSites(ctx) {
         category: site.title || new URL(site.url).hostname,
         description: c.pageUrl,
         webUrl: c.pageUrl,
+        // A page whose stream only plays in its own player (not DRM) plays
+        // in a page tile instead.
+        playable: c.playable || !c.drm,
+        playsInPage: !c.streamUrl && !c.drm,
       })));
     },
 
     async resolveStream(channel) {
-      return channel.streamUrl ? { type: 'hls', url: channel.streamUrl } : { type: 'web', url: channel.pageUrl };
+      if (channel.streamUrl) return { type: 'hls', url: channel.streamUrl };
+      return channel.drm ? { type: 'web', url: channel.pageUrl, reason: 'This stream is DRM protected' } : { type: 'page', url: channel.pageUrl };
     },
 
     // Called when a stream fails: scan just that page again and update it.

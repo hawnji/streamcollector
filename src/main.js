@@ -66,6 +66,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       autoplayPolicy: 'no-user-gesture-required',
+      webviewTag: true, // page tiles (a service's own web player)
     },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -77,6 +78,24 @@ function createWindow() {
 }
 
 if (process.env.SC_USER_DATA) app.setPath('userData', process.env.SC_USER_DATA);
+
+// Page tiles load a service's own website. Lock them down: no Node, no
+// preload, sandboxed, their own cookie jar, web addresses only, no pop-ups.
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('will-attach-webview', (event, prefs, params) => {
+    delete prefs.preload;
+    prefs.nodeIntegration = false;
+    prefs.nodeIntegrationInSubFrames = false;
+    prefs.contextIsolation = true;
+    prefs.sandbox = true;
+    prefs.partition = 'persist:pages';
+    prefs.autoplayPolicy = 'no-user-gesture-required';
+    if (!/^https?:\/\//.test(params.src || '')) event.preventDefault();
+  });
+  contents.on('did-attach-webview', (_ev, guest) => {
+    guest.setWindowOpenHandler(() => ({ action: 'deny' }));
+  });
+});
 
 app.whenReady().then(() => {
   const dataDir = app.getPath('userData');

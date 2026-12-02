@@ -130,6 +130,7 @@ function channelCard(c) {
     art.append(el('span', { class: 'fallback' }, initials(c.name)));
   }
   art.append(el('span', { class: `badge ${c.source}` }, c.sourceName));
+  if (c.playsInPage) art.append(el('span', { class: 'badge web', title: "Plays in the service's own web player inside the tile" }, 'Web player'));
   if (!c.playable) art.append(el('span', { class: 'badge web', title: c.drm ? 'DRM protected, plays on the service website' : 'Plays on the service website' }, c.drm ? 'Protected' : 'Browser'));
   art.append(el('button', {
     class: `star ${fav ? 'on' : ''}`, title: fav ? 'Remove from favorites' : 'Add to favorites',
@@ -224,6 +225,7 @@ function setAudio(key) {
   for (const w of state.watching) {
     const on = w.key === key;
     w.video.muted = !on;
+    if (w.webview && w.pageReady) { try { w.webview.setAudioMuted(!on); } catch (_) {} }
     w.el.classList.toggle('audio', on);
     w.audioBtn.textContent = on ? '🔊' : '🔇';
   }
@@ -253,6 +255,7 @@ function showFallback(w, reason) {
 
 function destroyPlayer(w) {
   if (w.hls) { try { w.hls.destroy(); } catch (_) {} w.hls = null; }
+  destroyPage(w);
   w.ready = false;
   w.video.removeAttribute('src');
   try { w.video.load(); } catch (_) {}
@@ -265,6 +268,7 @@ async function startPlayback(w) {
   let res;
   try { res = await api.resolveStream(w.key); } catch (e) { res = { type: 'web', reason: e.message }; }
   if (!state.watching.includes(w) || w.gen !== gen) return; // removed or restarted while loading
+  if (res.type === 'page') return startPage(w, res.url, gen);
   if (res.type !== 'hls') return showFallback(w, res.reason);
 
   const video = w.video;
@@ -334,6 +338,92 @@ async function tryRescan(w, why) {
   showFallback(w, `${why} Scanning again didn't find a working stream.`);
 }
 
+/* ---------- Page tiles ----------
+   Some channels only play in the service's own web player (for example
+   Plex). Those tiles load the service's page in an embedded browser view and
+   zoom its video to fill the tile. The page, its player and its ads run
+   unchanged; "▣" shows the whole page when you need its controls. */
+const FOCUS_CSS = `
+html.sc-focus-on, html.sc-focus-on body { overflow: hidden !important; background: #000 !important; }
+video.sc-focus { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important;
+  max-width: none !important; max-height: none !important; z-index: 2147483647 !important;
+  background: #000 !important; object-fit: contain !important; transform: none !important; }`;
+
+const focusScript = on => `(() => {
+  const root = document.documentElement;
+  if (!document.getElementById('sc-focus-style')) {
+    const st = document.createElement('style'); st.id = 'sc-focus-style'; st.textContent = ${JSON.stringify(FOCUS_CSS)};
+    root.appendChild(st);
+  }
+  const vids = [...document.querySelectorAll('video')];
+  if (!${on}) { vids.forEach(v => v.classList.remove('sc-focus')); root.classList.remove('sc-focus-on'); return vids.some(v => !v.paused) ? 'playing' : 'none'; }
+  let best = null, score = 0;
+  for (const v of vids) {
+    if (!v.classList.contains('sc-focus') && v.clientWidth * v.clientHeight === 0) continue;
+    const s = (v.videoWidth || 1) * (v.videoHeight || 1) * (v.paused ? 0.1 : 1);
+    if (s > score) { score = s; best = v; }
+  }
+  vids.forEach(v => { if (v !== best) v.classList.remove('sc-focus'); });
+  if (!best) { root.classList.remove('sc-focus-on'); return 'none'; }
+  best.classList.add('sc-focus'); root.classList.add('sc-focus-on');
+  if (best.paused) best.play().catch(() => {});
+  return best.paused ? 'paused' : 'playing';
+})()`;
+
+function destroyPage(w) {
+  if (w.pageTimer) { clearInterval(w.pageTimer); w.pageTimer = null; }
+  if (w.webview) { w.webview.remove(); w.webview = null; }
+  w.pageReady = false;
+  w.video.style.display = '';
+  if (w.pageBtn) w.pageBtn.style.display = 'none';
+}
+
+function startPage(w, url, gen) {
+  const wv = document.createElement('webview');
+  wv.setAttribute('partition', 'persist:pages');
+  wv.setAttribute('src', url);
+  wv.className = 'page-view';
+  w.webview = wv;
+  w.pageFocus = true;
+  w.video.style.display = 'none';
+  w.pageBtn.style.display = '';
+  w.el.insertBefore(wv, w.el.firstChild);
+
+  const started = Date.now();
+  const tick = async () => {
+    if (w.webview !== wv || w.gen !== gen) return;
+    let status = 'none';
+    try { status = await wv.executeJavaScript(focusScript(w.pageFocus)); } catch (_) { return; }
+    if (status === 'playing' && !w.ready) {
+      w.ready = true;
+      w.rescanned = false;
+      overlay(w, null);
+    } else if (!w.ready && Date.now() - started > 20000) {
+      // Nothing playing yet: show the page itself so it can be clicked.
+      w.ready = true;
+      overlay(w, null);
+      if (status === 'none') { w.pageFocus = false; toast('The player needs a click. Use the page in the tile, or open it in your browser.'); }
+    }
+  };
+  wv.addEventListener('dom-ready', () => {
+    w.pageReady = true;
+    try { wv.setAudioMuted(state.audioKey !== w.key); } catch (_) {}
+    if (!w.pageTimer) w.pageTimer = setInterval(tick, 2000);
+    tick();
+  });
+  wv.addEventListener('did-fail-load', e => {
+    if (e.isMainFrame && e.errorCode !== -3 && w.webview === wv) showFallback(w, `The page didn't load (${e.errorDescription || e.errorCode}).`);
+  });
+  wv.addEventListener('render-process-gone', () => { if (w.webview === wv) showFallback(w, 'The page stopped working.'); });
+}
+
+function togglePageFocus(w) {
+  if (!w.webview) return;
+  w.pageFocus = !w.pageFocus;
+  w.pageBtn.title = w.pageFocus ? 'Show the whole page (to use its controls)' : 'Show only the video';
+  w.webview.executeJavaScript(focusScript(w.pageFocus)).catch(() => {});
+}
+
 function addTile(key, { quiet = false } = {}) {
   if (state.watching.some(w => w.key === key)) return;
   if (state.watching.length >= MAX_TILES) { toast(`Multiview holds up to ${MAX_TILES} channels. Remove one first.`); return; }
@@ -348,7 +438,8 @@ function addTile(key, { quiet = false } = {}) {
     el('div', { class: 'bar' },
       el('span', { class: 'name' }, `${c.name} · ${c.sourceName}`),
       w.audioBtn,
-      el('button', { title: 'Reload', onclick: e => { e.stopPropagation(); startPlayback(w); } }, '↻'),
+      w.pageBtn = el('button', { title: 'Show the whole page (to use its controls)', style: 'display:none', onclick: e => { e.stopPropagation(); togglePageFocus(w); } }, '▣'),
+      el('button', { title: 'Reload', onclick: e => { e.stopPropagation(); w.rescanned = false; startPlayback(w); } }, '↻'),
       el('button', { title: 'Full screen', onclick: e => { e.stopPropagation(); toggleFullscreen(w); } }, '⛶'),
       el('button', { title: 'Open on the service website', onclick: e => { e.stopPropagation(); api.openExternal(c.webUrl); } }, '↗'),
       el('button', { title: 'Remove', onclick: e => { e.stopPropagation(); removeTile(w.key); } }, '✕')));

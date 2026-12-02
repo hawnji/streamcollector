@@ -61,9 +61,9 @@ const ctx = {
   assert.equal(plexChans.length, 1, 'duplicates removed');
   const x = plexChans[0];
   assert.equal(x.name, 'Movies & More');
-  assert.equal(x.playable, false);
+  assert.equal(x.playable, true);
   const xr = await reg.resolve(x.key);
-  assert.equal(xr.type, 'web');
+  assert.equal(xr.type, 'page');
   assert.equal(xr.url, 'https://watch.plex.tv/live-tv/channel/moviesphere');
 
   // A source that is down keeps its last good list and reports the error.

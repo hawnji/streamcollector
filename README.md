@@ -4,6 +4,7 @@ A Windows app that puts the free live TV channels from **Pluto TV**, **Tubi** an
 
 - **Browse** every channel in one place. Filter by source, category or favorites, and search by channel name, category or what's on now.
 - **Multiview**: press **＋ Watch** on channels and switch to the Multiview tab. Click a tile to hear it (only one plays sound at a time). Double-click a tile for full screen. Pick a layout (Auto, 1, 2, 2×2, 3×2, 3×3).
+- **Web player tiles**: channels marked **Web player** (Plex, and added sites whose stream only plays on their own page) load the service's own page in the tile, zoomed to its video. Press ▣ on the tile to see and click the whole page, and press it again to zoom back to the video.
 - **Open in browser**: every channel has a ↗ button that opens it on the service's own website. Channels the app can't play itself (for example DRM-protected Tubi channels) say **Protected** or **Browser** and open there instead.
 - Your favorites, the channels in your Multiview and your layout are remembered between runs.
 
@@ -30,7 +31,7 @@ The app only uses the public, no-login guides that each service's own website us
 |---|---|---|
 | Pluto TV | Pluto's public guide (same one pluto.tv uses) | Yes, all channels (ads included, as on Pluto) |
 | Tubi | The channel list on tubitv.com/live and Tubi's public programming feed | Channels without DRM play in the app. DRM-protected channels open on tubitv.com |
-| Plex | The channel list on Plex's public live TV page (watch.plex.tv/live-tv) | No. Plex only gives guest access to its own apps, so Plex channels open on watch.plex.tv in your browser |
+| Plex | The channel list on Plex's public live TV page (watch.plex.tv/live-tv) | Yes, in Plex's own web player. Each Plex tile loads the channel's watch.plex.tv page and zooms its video to fill the tile (press ▣ on the tile to see the whole page). Plex's ads play as usual |
 
 Things to know:
 
