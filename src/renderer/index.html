@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; media-src 'self' blob: https: http:; connect-src https: http: blob:; worker-src 'self' blob:">
+  <title>Stream Collector</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo-dot"></span>Stream Collector</div>
+    <nav class="tabs">
+      <button class="tab active" data-view="browse">Browse</button>
+      <button class="tab" data-view="watch">Multiview <span id="watchCount" class="pill">0</span></button>
+    </nav>
+    <input id="search" type="search" placeholder="Search channels, shows, categories…" autocomplete="off">
+    <button id="refresh" class="ghost" title="Reload channel lists from every source">↻ Refresh</button>
+  </header>
+
+  <main>
+    <section id="browse" class="view active">
+      <aside class="sidebar">
+        <h3>Sources</h3>
+        <ul id="sourceList" class="source-list"></ul>
+        <button id="pluginFolder" class="link small">Add source plug-ins…</button>
+
+        <h3>My sites</h3>
+        <ul id="siteList" class="site-list"></ul>
+        <button id="addSite" class="ghost small full">＋ Add a site</button>
+
+        <h3>Show</h3>
+        <ul class="filter-list">
+          <li><button class="filter active" data-filter="all">All channels</button></li>
+          <li><button class="filter" data-filter="favorites">★ Favorites</button></li>
+          <li><button class="filter" data-filter="playable">Plays in app</button></li>
+        </ul>
+
+        <h3>Categories</h3>
+        <ul id="categoryList" class="filter-list categories"></ul>
+      </aside>
+
+      <div class="catalog-wrap">
+        <div id="catalogStatus" class="status-line">Loading channels…</div>
+        <div id="catalog" class="catalog"></div>
+      </div>
+    </section>
+
+    <section id="watch" class="view">
+      <div class="watch-toolbar">
+        <span class="label">Layout</span>
+        <div class="seg" id="layoutSeg">
+          <button data-layout="auto" class="active">Auto</button>
+          <button data-layout="1">1</button>
+          <button data-layout="2">2</button>
+          <button data-layout="4">2×2</button>
+          <button data-layout="6">3×2</button>
+          <button data-layout="9">3×3</button>
+        </div>
+        <span class="hint">Click a tile to hear it. Double-click for full screen.</span>
+        <button id="clearAll" class="ghost">Clear all</button>
+      </div>
+      <div id="grid" class="grid"></div>
+      <div id="emptyWatch" class="empty">
+        <p>Nothing playing yet.</p>
+        <p class="muted">Go to <b>Browse</b> and press <b>＋ Watch</b> on up to 9 channels.</p>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="siteDialog">
+    <form id="siteForm" method="dialog">
+      <h2>Add a site</h2>
+      <p class="muted">Paste the address of a page that plays live video. The app looks for the stream that page plays and adds it as a channel. If the stream stops working later, it scans the page again for the new one.</p>
+      <label class="field">Web address
+        <input id="siteUrl" type="text" placeholder="https://example.com/live" required autocomplete="off">
+      </label>
+      <label class="check">
+        <input id="siteFollow" type="checkbox">
+        <span>Also check pages this page links to on the same site (up to 25 pages, follows the site's robots.txt)</span>
+      </label>
+      <p class="muted small">Only add sites that are allowed to show what they stream. Streams behind DRM or a login can't be added, but still open in your browser.</p>
+      <div id="siteProgress" class="progress"></div>
+      <div class="dialog-actions">
+        <button type="button" id="siteCancel" class="ghost">Cancel</button>
+        <button type="submit" id="siteScan" class="btn">Scan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="../../node_modules/hls.js/dist/hls.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

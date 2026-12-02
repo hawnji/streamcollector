@@ -1,0 +1,78 @@
+# Stream Collector
+
+A Windows app that puts the free live TV channels from **Pluto TV**, **Tubi** and **Plex** into one searchable catalog, and lets you watch up to **9 channels at once** in a grid.
+
+- **Browse** every channel in one place. Filter by source, category or favorites, and search by channel name, category or what's on now.
+- **Multiview**: press **＋ Watch** on channels and switch to the Multiview tab. Click a tile to hear it (only one plays sound at a time). Double-click a tile for full screen. Pick a layout (Auto, 1, 2, 2×2, 3×2, 3×3).
+- **Open in browser**: every channel has a ↗ button that opens it on the service's own website. Channels the app can't play itself (for example DRM-protected Tubi channels) say **Protected** or **Browser** and open there instead.
+- Your favorites, the channels in your Multiview and your layout are remembered between runs.
+
+## Easiest way to run it
+
+**Option A: the ready-made app (no setup)**
+
+1. Download `StreamCollector-Portable-1.1.0.exe`.
+2. Double-click it. Windows may show "Windows protected your PC" because the app isn't code-signed. Click **More info**, then **Run anyway**.
+
+**Option B: run from the source code**
+
+1. Install **Node.js LTS** from https://nodejs.org (accept the defaults).
+2. Unzip the `stream-collector-source.zip` folder somewhere, for example your Documents folder.
+3. Double-click **`Start Stream Collector.bat`**. The first run downloads what the app needs (a few minutes), then the app opens. After that it starts in seconds.
+
+**Build your own installer** (optional): double-click **`Build Windows App.bat`**. When it finishes, the `dist` folder opens with a normal installer (`Stream Collector Setup 1.1.0.exe`) and a portable `.exe`.
+
+## What each source uses
+
+The app only uses the public, no-login guides that each service's own website uses. It doesn't sign in for you, skip ads, or get around DRM, and it only re-reads the guides every 30 minutes (press ↻ Refresh to force it).
+
+| Source | How channels are listed | Plays in the app? |
+|---|---|---|
+| Pluto TV | Pluto's public guide (same one pluto.tv uses) | Yes, all channels (ads included, as on Pluto) |
+| Tubi | Tubi's public live-TV guide | Channels without DRM play in the app. DRM-protected channels open on tubitv.com |
+| Plex | Plex's free live TV lineup, with a guest (no account) token | Yes |
+
+Things to know:
+
+- **Your country matters.** Each service decides what's available where. Tubi live TV only works in some countries. If a source can't be reached, its dot in the sidebar turns red with the reason, and the app keeps showing the last list it loaded.
+- **Services change their websites.** If a source suddenly shows 0 channels, it probably changed its guide. The other sources keep working, and the ↗ button still opens channels on the website.
+- If a stream won't play in a tile, the tile shows why and offers **Open in browser** and **Retry**.
+- Watching many HD channels at once uses a lot of internet. Each tile automatically picks a quality that fits its size.
+
+## Adding your own sites (with automatic rescan)
+
+Under **My sites** in the sidebar, click **＋ Add a site** and paste the address of a page that plays live video.
+
+- The app opens that page in a hidden, muted browser window, finds the live stream the page's own player plays, and adds it to your catalog as a channel. The page title becomes the channel name.
+- Tick **Also check pages this page links to on the same site** to pick up several channels from a site's "live channels" page. The app then follows links **on the same site only**, checks at most **25 pages**, pauses between pages, and skips any page the site's `robots.txt` says not to crawl. It never follows links to other sites.
+- It ignores ads and short on-demand clips like trailers. It skips streams that are DRM protected or that the site only lets its own page play. If the page has a player like that, the site is still listed and opens in your browser.
+- **Automatic rescan:** if a channel from one of your sites stops playing, for example because the site updated its player and the stream moved, the tile shows "Looking for it again…". The app scans that page again and switches to the new stream address. Your favorites and Multiview keep the channel. If no working stream is found, the tile offers **Open in browser**. Pluto TV, Tubi and Plex channels get the same treatment: a failed channel makes the app reload that service's guide once before giving up.
+- Press ↻ next to a site to scan it again by hand, or ✕ to remove it.
+
+Only add sites that are allowed to show what they stream. Streams behind a login or DRM can't be added.
+
+## Adding more sources later
+
+Sources are small plug-in files. In the app, click **Add more sources…** in the sidebar. That opens the plug-in folder (`%APPDATA%\Stream Collector\sources`). Copy `examples\example-source.js` there, edit it, and restart the app. The comments in that file explain the two functions a source needs (`listChannels` and `resolveStream`).
+
+Only add sources you are allowed to watch: official free channels, public broadcasters that publish their streams, or your own streams.
+
+## For developers
+
+```
+npm install
+npm start          # run the app
+npm test           # offline tests for the adapters and the site scanner
+npm run dist       # build installer + portable exe into dist/
+```
+
+Code layout:
+
+- `src/main.js`: Electron main process. Window, settings, and the network rules (adds Plex's guest token to plex.tv requests, and lets the local UI read stream playlists).
+- `src/scan/`: the site scanner (`siteScan.js`: stream detection, same-site links, robots.txt; `pageLoader.js`: hidden browser window)
+- `src/sources/`: one adapter per service (`pluto.js`, `tubi.js`, `plex.js`, `sites.js` for My sites) plus `index.js`, which loads built-in and plug-in sources, caches the catalog, and keeps the last good list when a source fails.
+- `src/renderer/`: the UI (plain HTML/CSS/JS) and the multiview player, built on hls.js.
+
+## Downloads and automatic builds
+
+Every push to `main` builds the app on GitHub (Actions → "Build Windows app"), and the `.exe` files are attached to that run. Pushing a version tag such as `v1.1.0` also publishes a GitHub Release with the installer and the portable app. Download the latest from the repository's **Releases** page.

@@ -1,0 +1,31 @@
+{
+  "name": "stream-collector",
+  "productName": "Stream Collector",
+  "version": "1.1.0",
+  "description": "Browse free live TV from Pluto TV, Tubi and Plex in one catalog and watch several channels at once.",
+  "main": "src/main.js",
+  "author": "Hawnji",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/adapters.test.js && node test/scan.test.js",
+    "dist": "electron-builder --win portable nsis",
+    "dist:zip": "electron-builder --win zip"
+  },
+  "dependencies": {
+    "hls.js": "1.5.20"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "local.streamcollector.app",
+    "productName": "Stream Collector",
+    "files": ["src/**/*", "package.json", "node_modules/hls.js/dist/hls.min.js"],
+    "directories": { "output": "dist" },
+    "win": { "target": ["nsis", "portable"], "signAndEditExecutable": false },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true },
+    "portable": { "artifactName": "StreamCollector-Portable-${version}.exe" }
+  }
+}

@@ -1,0 +1,505 @@
+/* global Hls, api */
+'use strict';
+
+const MAX_TILES = 9;
+const $ = sel => document.querySelector(sel);
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (_) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} },
+};
+
+const state = {
+  channels: [],
+  byKey: new Map(),
+  sources: [],
+  filter: 'all',
+  category: null,
+  query: '',
+  favorites: new Set(store.get('favorites', [])),
+  watching: [], // [{key, tile, hls, el}]
+  audioKey: null,
+  layout: store.get('layout', 'auto'),
+};
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid != null) e.append(kid);
+  return e;
+}
+
+/* ---------- Tabs ---------- */
+function showView(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === name));
+}
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showView(t.dataset.view)));
+
+/* ---------- Catalog ---------- */
+async function loadCatalog(force = false) {
+  $('#catalogStatus').textContent = force ? 'Refreshing every source…' : 'Loading channels…';
+  $('#refresh').disabled = true;
+  try {
+    const { channels, sources } = await api.loadCatalog(force);
+    state.channels = channels.sort((a, b) =>
+      a.sourceName.localeCompare(b.sourceName) || (a.number || 9999) - (b.number || 9999) || a.name.localeCompare(b.name));
+    state.byKey = new Map(channels.map(c => [c.key, c]));
+    state.sources = sources;
+    renderSources();
+    renderCategories();
+    renderCatalog();
+    restoreWatching();
+  } catch (e) {
+    $('#catalogStatus').textContent = `Could not load channels: ${e.message}`;
+  } finally {
+    $('#refresh').disabled = false;
+  }
+}
+
+function renderSources() {
+  const ul = $('#sourceList');
+  ul.replaceChildren();
+  for (const s of state.sources) {
+    const st = s.status;
+    const dotClass = !s.enabled ? 'off' : st ? (st.ok ? 'ok' : 'bad') : '';
+    const meta = !s.enabled ? 'off' : st ? `${st.count || 0}` : '…';
+    const box = el('input', { type: 'checkbox', checked: s.enabled, title: s.enabled ? 'Turn off' : 'Turn on',
+      onchange: async e => { await api.setSourceEnabled(s.id, e.target.checked); loadCatalog(false); } });
+    ul.append(el('li', {}, box, el('span', { class: `dot ${dotClass}` }), el('span', { class: 'name' }, s.name), el('span', { class: 'meta' }, meta)));
+    if (s.enabled && st && !st.ok) {
+      ul.append(el('li', { class: 'source-err' }, st.count ? `Offline, showing saved list. ${st.error}` : st.error));
+    }
+  }
+}
+
+function visibleChannels() {
+  const q = state.query.trim().toLowerCase();
+  const terms = q ? q.split(/\s+/) : [];
+  return state.channels.filter(c => {
+    if (state.filter === 'favorites' && !state.favorites.has(c.key)) return false;
+    if (state.filter === 'playable' && !c.playable) return false;
+    if (state.category && c.category !== state.category) return false;
+    if (terms.length) {
+      const hay = `${c.name} ${c.category} ${c.sourceName} ${c.nowPlaying || ''} ${c.description || ''}`.toLowerCase();
+      return terms.every(t => hay.includes(t));
+    }
+    return true;
+  });
+}
+
+function renderCategories() {
+  const counts = new Map();
+  for (const c of state.channels) counts.set(c.category, (counts.get(c.category) || 0) + 1);
+  const cats = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  const ul = $('#categoryList');
+  ul.replaceChildren();
+  const mk = (label, value, n) => el('li', {}, el('button', {
+    class: `filter ${state.category === value ? 'active' : ''}`,
+    onclick: () => { state.category = state.category === value ? null : value; renderCategories(); renderCatalog(); },
+  }, el('span', {}, label), el('span', { class: 'count' }, String(n))));
+  ul.append(mk('Any category', null, state.channels.length));
+  for (const [name, n] of cats) ul.append(mk(name, name, n));
+}
+
+function initials(name) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+}
+
+function channelCard(c) {
+  const watching = state.watching.some(w => w.key === c.key);
+  const fav = state.favorites.has(c.key);
+  const art = el('div', { class: 'art' });
+  if (c.logo) {
+    const img = el('img', { src: c.logo, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+    img.addEventListener('error', () => img.replaceWith(el('span', { class: 'fallback' }, initials(c.name))));
+    art.append(img);
+  } else {
+    art.append(el('span', { class: 'fallback' }, initials(c.name)));
+  }
+  art.append(el('span', { class: `badge ${c.source}` }, c.sourceName));
+  if (!c.playable) art.append(el('span', { class: 'badge web', title: c.drm ? 'DRM protected, plays on the service website' : 'Plays on the service website' }, c.drm ? 'Protected' : 'Browser'));
+  art.append(el('button', {
+    class: `star ${fav ? 'on' : ''}`, title: fav ? 'Remove from favorites' : 'Add to favorites',
+    onclick: () => toggleFavorite(c.key),
+  }, fav ? '★' : '☆'));
+
+  const actions = c.playable
+    ? el('button', { class: `btn ${watching ? 'added' : ''}`, onclick: () => (watching ? removeTile(c.key) : addTile(c.key)) }, watching ? '✓ Watching' : '＋ Watch')
+    : el('button', { class: 'btn', onclick: () => api.openExternal(c.webUrl) }, 'Open in browser ↗');
+
+  return el('div', { class: `card ${c.playable ? '' : 'has-web'}` },
+    art,
+    el('div', { class: 'body' },
+      el('div', { class: 'title', title: c.name }, c.number ? `${c.number} · ${c.name}` : c.name),
+      el('div', { class: 'sub' }, c.category),
+      c.nowPlaying ? el('div', { class: 'now', title: c.nowPlaying }, c.nowPlaying) : null),
+    el('div', { class: 'actions' },
+      actions,
+      c.playable ? el('button', { class: 'btn secondary', title: 'Open on the service website', onclick: () => api.openExternal(c.webUrl) }, '↗') : null));
+}
+
+let renderToken = 0;
+function renderCatalog() {
+  const list = visibleChannels();
+  const total = state.channels.length;
+  $('#catalogStatus').textContent = total
+    ? `${list.length} of ${total} channels${state.category ? ` in ${state.category}` : ''}`
+    : 'No channels loaded. Check that at least one source is turned on, then press Refresh.';
+  const root = $('#catalog');
+  root.replaceChildren();
+  // Render in chunks so the window stays responsive with 1000+ channels.
+  const token = ++renderToken;
+  let i = 0;
+  const step = () => {
+    if (token !== renderToken) return;
+    const frag = document.createDocumentFragment();
+    for (const end = Math.min(i + 120, list.length); i < end; i++) frag.append(channelCard(list[i]));
+    root.append(frag);
+    if (i < list.length) requestAnimationFrame(step);
+  };
+  step();
+}
+
+function toggleFavorite(key) {
+  if (state.favorites.has(key)) state.favorites.delete(key); else state.favorites.add(key);
+  store.set('favorites', [...state.favorites]);
+  renderCatalog();
+}
+
+/* ---------- Multiview ---------- */
+function updateWatchUi() {
+  const n = state.watching.length;
+  $('#watchCount').textContent = n;
+  $('#emptyWatch').style.display = n ? 'none' : 'flex';
+  $('#grid').style.display = n ? 'grid' : 'none';
+  applyLayout();
+  store.set('watching', state.watching.map(w => w.key));
+}
+
+function applyLayout() {
+  const n = Math.max(1, state.watching.length);
+  let cols, rows;
+  const L = state.layout;
+  if (L === 'auto') { cols = Math.ceil(Math.sqrt(n)); rows = Math.ceil(n / cols); }
+  else if (L === '1') { cols = 1; rows = 1; }
+  else if (L === '2') { cols = 2; rows = 1; }
+  else if (L === '4') { cols = 2; rows = 2; }
+  else if (L === '6') { cols = 3; rows = 2; }
+  else { cols = 3; rows = 3; }
+  const grid = $('#grid');
+  grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  grid.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+  // Tiles beyond the chosen layout are hidden (and paused) rather than removed.
+  state.watching.forEach((w, idx) => {
+    const show = idx < cols * rows;
+    w.el.style.display = show ? '' : 'none';
+    if (!show) w.video.pause(); else if (w.video.paused && w.ready) w.video.play().catch(() => {});
+  });
+}
+document.querySelectorAll('#layoutSeg button').forEach(b => {
+  b.classList.toggle('active', b.dataset.layout === state.layout);
+  b.addEventListener('click', () => {
+    state.layout = b.dataset.layout;
+    store.set('layout', state.layout);
+    document.querySelectorAll('#layoutSeg button').forEach(x => x.classList.toggle('active', x === b));
+    applyLayout();
+  });
+});
+
+function setAudio(key) {
+  state.audioKey = key;
+  for (const w of state.watching) {
+    const on = w.key === key;
+    w.video.muted = !on;
+    w.el.classList.toggle('audio', on);
+    w.audioBtn.textContent = on ? '🔊' : '🔇';
+  }
+}
+
+function overlay(w, content) {
+  w.el.querySelector('.overlay')?.remove();
+  if (content) w.el.append(el('div', { class: 'overlay' }, content));
+}
+
+function showFallback(w, reason) {
+  const c = state.byKey.get(w.key);
+  // Hand the sound to a tile that is actually playing.
+  if (state.audioKey === w.key) {
+    const other = state.watching.find(x => x !== w && x.ready);
+    if (other) setAudio(other.key);
+  }
+  destroyPlayer(w);
+  overlay(w, [
+    el('div', {}, el('b', {}, c ? c.name : 'Channel')),
+    el('div', { class: 'msg' }, `${reason || 'This stream could not play in the app.'} You can still watch it on the service's own website.`),
+    el('div', { class: 'row' },
+      el('button', { class: 'btn', onclick: () => c && api.openExternal(c.webUrl) }, 'Open in browser ↗'),
+      el('button', { class: 'btn secondary', onclick: () => { w.rescanned = false; startPlayback(w); } }, 'Retry')),
+  ]);
+}
+
+function destroyPlayer(w) {
+  if (w.hls) { try { w.hls.destroy(); } catch (_) {} w.hls = null; }
+  w.ready = false;
+  w.video.removeAttribute('src');
+  try { w.video.load(); } catch (_) {}
+}
+
+async function startPlayback(w) {
+  const gen = (w.gen = (w.gen || 0) + 1);
+  destroyPlayer(w);
+  overlay(w, el('div', { class: 'spinner' }));
+  let res;
+  try { res = await api.resolveStream(w.key); } catch (e) { res = { type: 'web', reason: e.message }; }
+  if (!state.watching.includes(w) || w.gen !== gen) return; // removed or restarted while loading
+  if (res.type !== 'hls') return showFallback(w, res.reason);
+
+  const video = w.video;
+  const onPlaying = () => {
+    overlay(w, null);
+    w.ready = true;
+    w.rescanned = false;
+    // If the tile that has the sound failed, give the sound to this one.
+    const cur = state.watching.find(x => x.key === state.audioKey);
+    if (!cur || (!cur.ready && !cur.hls)) setAudio(w.key);
+  };
+  video.addEventListener('playing', onPlaying, { once: true });
+
+  if (window.Hls && Hls.isSupported()) {
+    let recovered = { net: 0, media: 0 };
+    const hls = new Hls({
+      capLevelToPlayerSize: true, // small tiles fetch small renditions, saving bandwidth/CPU
+      startLevel: -1,
+      maxBufferLength: 20,
+      liveSyncDurationCount: 3,
+      enableWorker: true,
+    });
+    w.hls = hls;
+    hls.on(Hls.Events.ERROR, (_evt, data) => {
+      if (!data.fatal) return;
+      const code = data.response && data.response.code;
+      const refused = code >= 400 && code < 500; // retrying won't help
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !refused && recovered.net++ < 2) return hls.startLoad();
+      if (data.type === Hls.ErrorTypes.MEDIA_ERROR && recovered.media++ < 2) return hls.recoverMediaError();
+      const why = data.details === 'keySystemNoKeys' || /key/i.test(data.details || '')
+        ? 'This stream is DRM protected.'
+        : code === 403 || code === 401
+          ? 'The service refused the stream here (it may be limited to its own player or your region).'
+          : code === 404 || code === 410
+            ? 'This stream is not available right now.'
+            : `Playback failed (${data.details}).`;
+      if (/DRM/.test(why)) showFallback(w, why); else tryRescan(w, why);
+    });
+    hls.loadSource(res.url);
+    hls.attachMedia(video);
+    hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+  } else {
+    video.src = res.url;
+    video.play().catch(() => showFallback(w, 'This stream format is not supported here.'));
+  }
+  // If nothing has started after 25 s, offer the fallback.
+  setTimeout(() => {
+    if (state.watching.includes(w) && w.gen === gen && !w.ready && video.readyState < 2) tryRescan(w, 'The stream took too long to start.');
+  }, 25000);
+}
+
+// The stream failed. Before giving up, look for it again once: "My sites"
+// pages are scanned again, other sources reload their guide.
+async function tryRescan(w, why) {
+  if (w.rescanned) return showFallback(w, why);
+  w.rescanned = true;
+  const gen = w.gen;
+  destroyPlayer(w);
+  overlay(w, [el('div', { class: 'spinner' }), el('div', { class: 'msg' }, 'Stream stopped. Looking for it again…')]);
+  let res = null;
+  try { res = await api.rescanStream(w.key); } catch (_) {}
+  if (!state.watching.includes(w) || w.gen !== gen) return;
+  if (res && res.url) {
+    if (res.changed) toast('Found the new stream address. Reconnecting.');
+    return startPlayback(w);
+  }
+  showFallback(w, `${why} Scanning again didn't find a working stream.`);
+}
+
+function addTile(key, { quiet = false } = {}) {
+  if (state.watching.some(w => w.key === key)) return;
+  if (state.watching.length >= MAX_TILES) { toast(`Multiview holds up to ${MAX_TILES} channels. Remove one first.`); return; }
+  const c = state.byKey.get(key);
+  if (!c) return;
+  const video = el('video', { playsinline: true, muted: true, autoplay: true });
+  video.muted = true;
+  const w = { key, video, hls: null, ready: false };
+  w.audioBtn = el('button', { title: 'Listen to this channel', onclick: e => { e.stopPropagation(); setAudio(w.key === state.audioKey ? null : w.key); } }, '🔇');
+  w.el = el('div', { class: 'tile', onclick: () => setAudio(w.key), ondblclick: () => toggleFullscreen(w) },
+    video,
+    el('div', { class: 'bar' },
+      el('span', { class: 'name' }, `${c.name} · ${c.sourceName}`),
+      w.audioBtn,
+      el('button', { title: 'Reload', onclick: e => { e.stopPropagation(); startPlayback(w); } }, '↻'),
+      el('button', { title: 'Full screen', onclick: e => { e.stopPropagation(); toggleFullscreen(w); } }, '⛶'),
+      el('button', { title: 'Open on the service website', onclick: e => { e.stopPropagation(); api.openExternal(c.webUrl); } }, '↗'),
+      el('button', { title: 'Remove', onclick: e => { e.stopPropagation(); removeTile(w.key); } }, '✕')));
+  state.watching.push(w);
+  $('#grid').append(w.el);
+  if (!state.audioKey) setAudio(key); else setAudio(state.audioKey);
+  updateWatchUi();
+  startPlayback(w);
+  if (!quiet) { toast(`Added ${c.name} to Multiview`); renderCatalog(); }
+}
+
+function removeTile(key) {
+  const idx = state.watching.findIndex(w => w.key === key);
+  if (idx < 0) return;
+  const [w] = state.watching.splice(idx, 1);
+  destroyPlayer(w);
+  w.el.remove();
+  if (state.audioKey === key) setAudio(state.watching[0] ? state.watching[0].key : null);
+  updateWatchUi();
+  renderCatalog();
+}
+
+function toggleFullscreen(w) {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else w.el.requestFullscreen().catch(() => {});
+}
+
+let restored = false;
+function restoreWatching() {
+  if (restored) return;
+  restored = true;
+  const keys = store.get('watching', []).filter(k => state.byKey.has(k) && state.byKey.get(k).playable);
+  for (const k of keys) addTile(k, { quiet: true });
+  if (keys.length) renderCatalog();
+}
+
+$('#clearAll').addEventListener('click', () => [...state.watching].forEach(w => removeTile(w.key)));
+
+/* ---------- Search, filters, misc ---------- */
+let searchTimer;
+$('#search').addEventListener('input', e => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { state.query = e.target.value; showView('browse'); renderCatalog(); }, 150);
+});
+document.querySelectorAll('.filter[data-filter]').forEach(b => b.addEventListener('click', () => {
+  state.filter = b.dataset.filter;
+  document.querySelectorAll('.filter[data-filter]').forEach(x => x.classList.toggle('active', x === b));
+  renderCatalog();
+}));
+$('#refresh').addEventListener('click', () => loadCatalog(true));
+$('#pluginFolder').addEventListener('click', () => { api.openPluginFolder(); toast('Put source plugin .js files in this folder, then restart the app.'); });
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); $('#search').focus(); }
+});
+
+/* ---------- My sites ---------- */
+let scanning = false;
+
+function timeAgo(ms) {
+  if (!ms) return 'never';
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
+}
+
+async function renderSites(list) {
+  const sites = list || await api.listSites();
+  const ul = $('#siteList');
+  ul.replaceChildren();
+  if (!sites.length) {
+    ul.append(el('li', { class: 'msg' }, el('span', { class: 'muted small' }, 'No sites yet.')));
+    return;
+  }
+  for (const s of sites) {
+    const dot = s.status === 'ok' ? 'ok' : s.status === 'error' ? 'bad' : '';
+    const rescanBtn = el('button', { class: 'icon-btn', title: 'Scan this site again', disabled: scanning, onclick: () => rescanSite(s.id, rescanBtn) }, '↻');
+    ul.append(el('li', {},
+      el('div', { class: 'row' },
+        el('span', { class: `dot ${dot}` }),
+        el('span', { class: 'name', title: s.url }, s.title || s.url),
+        rescanBtn,
+        el('button', { class: 'icon-btn', title: 'Open the site in your browser', onclick: () => api.openExternal(s.url) }, '↗'),
+        el('button', { class: 'icon-btn', title: 'Remove this site', onclick: async () => { await api.removeSite(s.id); renderSites(); loadCatalog(false); } }, '✕')),
+      el('div', { class: `msg ${s.status === 'ok' ? '' : 'bad'}` },
+        `${s.message || ''}${s.followLinks ? ' · checks linked pages' : ''} · scanned ${timeAgo(s.lastScan)}`)));
+  }
+}
+
+async function rescanSite(id, btn) {
+  if (scanning) return;
+  scanning = true;
+  btn.textContent = '…';
+  const off = api.onScanProgress(msg => toast(msg));
+  try {
+    const sites = await api.rescanSite(id);
+    await loadCatalog(false);
+    renderSites(sites);
+    const s = sites.find(x => x.id === id);
+    if (s) toast(`${s.title}: ${s.message}`);
+  } finally {
+    off();
+    scanning = false;
+    renderSites();
+  }
+}
+
+const dlg = $('#siteDialog');
+$('#addSite').addEventListener('click', () => {
+  $('#siteUrl').value = '';
+  $('#siteFollow').checked = false;
+  $('#siteProgress').textContent = '';
+  $('#siteProgress').className = 'progress';
+  $('#siteScan').disabled = false;
+  dlg.showModal();
+  $('#siteUrl').focus();
+});
+$('#siteCancel').addEventListener('click', () => { if (!scanning) dlg.close(); });
+dlg.addEventListener('cancel', e => { if (scanning) e.preventDefault(); });
+$('#siteForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (scanning) return;
+  scanning = true;
+  const prog = $('#siteProgress');
+  prog.className = 'progress';
+  prog.textContent = 'Starting scan…';
+  $('#siteScan').disabled = true;
+  $('#siteCancel').disabled = true;
+  const off = api.onScanProgress(msg => { prog.textContent = msg; });
+  try {
+    const res = await api.addSite($('#siteUrl').value, $('#siteFollow').checked);
+    if (!res.ok) {
+      prog.className = 'progress bad';
+      prog.textContent = res.error;
+      return;
+    }
+    await loadCatalog(false);
+    renderSites(res.sites);
+    const added = res.sites[res.sites.length - 1];
+    dlg.close();
+    toast(added ? `${added.title}: ${added.message}` : 'Site added');
+  } finally {
+    off();
+    scanning = false;
+    $('#siteScan').disabled = false;
+    $('#siteCancel').disabled = false;
+    renderSites();
+  }
+});
+
+updateWatchUi();
+renderSites();
+loadCatalog(false);
