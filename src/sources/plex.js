@@ -6,9 +6,11 @@
 // (watch.plex.tv/live-tv), and each channel plays in a "page tile": Plex's
 // own channel page and player, shown inside the grid. "Open in browser"
 // stays available.
-const { request } = require('./util');
+const { request, toPrograms } = require('./util');
 
 const LIVE_PAGE = 'https://watch.plex.tv/live-tv';
+// Schedule entries that follow a channel in the page ("airings").
+const AIRING_RE = /"title":"([^"]+)","subtitle":"[^"]*","data":\{"guid":"[^"]*","duration":\d+,"beginsAt":(\d+),"endsAt":(\d+)/g;
 const CHANNEL_RE = /\{"id":"([0-9a-f]{24}-[0-9a-f]{24})","slug":"([^"]+)","title":"([^"]+)","thumb":"([^"]*)"/g;
 
 function decode(s) {
@@ -22,9 +24,19 @@ function decode(s) {
 function parseChannels(html) {
   const text = html.replace(/\\+"/g, '"');
   const seen = new Map();
+  const marks = [];
   for (const m of text.matchAll(CHANNEL_RE)) {
+    marks.push({ id: m[1], at: m.index });
     if (seen.has(m[1])) continue;
-    seen.set(m[1], { id: m[1], slug: m[2], title: decode(m[3]), thumb: decode(m[4]) });
+    seen.set(m[1], { id: m[1], slug: m[2], title: decode(m[3]), thumb: decode(m[4]), airings: [] });
+  }
+  // Plex's public page includes schedules for some channels (the rest need a
+  // Plex sign-in). Each airing belongs to the channel listed just before it.
+  let k = -1;
+  for (const a of text.matchAll(AIRING_RE)) {
+    while (k + 1 < marks.length && marks[k + 1].at < a.index) k++;
+    if (k < 0) continue;
+    seen.get(marks[k].id).airings.push({ title: decode(a[1]), start: Number(a[2]) * 1000, end: Number(a[3]) * 1000 });
   }
   return [...seen.values()];
 }
@@ -48,6 +60,7 @@ module.exports = function createPlex(ctx) {
         logo: c.thumb || null,
         description: '',
         nowPlaying: null,
+        programs: toPrograms(c.airings, a => ({ title: a.title, subtitle: '', start: a.start, end: a.end })),
         playable: true,
         playsInPage: true,
         webUrl: `https://watch.plex.tv/live-tv/channel/${c.slug}`,

@@ -102,5 +102,15 @@ function reset() {
   pages['https://tv.example/live'].candidates = [];
   assert.equal(await sites.rescan(again), null);
 
+  // Plex: schedule entries that follow a channel in the public page.
+  const { parseChannels } = require('../src/sources/plex');
+  const b = Math.floor(Date.now() / 1000) - 600;
+  const page = `{"id":"${'a'.repeat(24)}-${'b'.repeat(24)}","slug":"one","title":"One","thumb":"x"} "airings":[{"id":"1","title":"Show A","subtitle":"x","data":{"guid":"g","duration":1,"beginsAt":${b},"endsAt":${b + 1800}}}] ` +
+    `{"id":"${'c'.repeat(24)}-${'d'.repeat(24)}","slug":"two","title":"Two","thumb":"y"}`;
+  const pc = parseChannels(page);
+  assert.equal(pc[0].airings.length, 1);
+  assert.equal(pc[0].airings[0].title, 'Show A');
+  assert.equal(pc[1].airings.length, 0);
+
   console.log('All scanner tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

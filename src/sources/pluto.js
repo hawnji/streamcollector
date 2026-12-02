@@ -2,7 +2,7 @@
 // Uses the same public, login-free endpoints the pluto.tv web player uses:
 // a "boot" call that hands out a session token, then the guide service for
 // channels/categories/timelines. Streams are plain HLS (no DRM).
-const { getJson, chunk, currentProgram } = require('./util');
+const { getJson, chunk, currentProgram, toPrograms, GUIDE_HOURS } = require('./util');
 
 const BOOT_URL = 'https://boot.pluto.tv/v4/start';
 const CHANNELS_HOST = 'https://service-channels.clusters.pluto.tv';
@@ -50,18 +50,25 @@ module.exports = function createPluto(ctx) {
       for (const id of cat.channelIDs || []) if (!catOf.has(id)) catOf.set(id, cat.name);
     }
 
-    // "Now playing" from the guide, in batches. Failure here is non-fatal.
+    // Schedules from the guide, in batches. Failure here is non-fatal.
     const nowOf = new Map();
+    const progOf = new Map();
     try {
       const start = new Date(Date.now() - 30 * 60 * 1000).toISOString();
       for (const ids of chunk(chans.map(c => c.id), 100)) {
         const tl = await getJson(
-          `${CHANNELS_HOST}/v2/guide/timelines?start=${encodeURIComponent(start)}&channelIds=${ids.join(',')}&duration=120`,
+          `${CHANNELS_HOST}/v2/guide/timelines?start=${encodeURIComponent(start)}&channelIds=${ids.join(',')}&duration=${(GUIDE_HOURS + 1) * 60}`,
           { headers: auth }
         );
         for (const row of tl.data || []) {
           const p = currentProgram(row.timeline, 'start', 'stop');
           if (p) nowOf.set(row.channelId, p.title || (p.episode && p.episode.name));
+          progOf.set(row.channelId, toPrograms(row.timeline, t => ({
+            title: t.title || (t.episode && t.episode.name),
+            subtitle: t.episode && t.episode.name && t.episode.name !== t.title ? t.episode.name : '',
+            start: Date.parse(t.start),
+            end: Date.parse(t.stop),
+          })));
         }
       }
     } catch (_) { /* guide is optional */ }
@@ -76,6 +83,7 @@ module.exports = function createPluto(ctx) {
         logo: logo ? logo.url : null,
         description: c.summary || '',
         nowPlaying: nowOf.get(c.id) || null,
+        programs: progOf.get(c.id) || [],
         playable: true,
         webUrl: `https://pluto.tv/live-tv/${c.slug || c.id}`,
       };
@@ -100,6 +108,7 @@ module.exports = function createPluto(ctx) {
         logo: (c.colorLogoPNG && c.colorLogoPNG.path) || (c.logo && c.logo.path) || null,
         description: c.summary || '',
         nowPlaying: p ? p.title : null,
+        programs: toPrograms(c.timelines, t => ({ title: t.title, subtitle: '', start: Date.parse(t.start), end: Date.parse(t.stop) })),
         playable: !!url,
         webUrl: `https://pluto.tv/live-tv/${c.slug || c._id}`,
       };

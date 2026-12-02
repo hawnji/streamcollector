@@ -42,12 +42,16 @@ const ctx = {
   const p = by('pluto:p1');
   assert.equal(p.category, 'News');
   assert.equal(p.nowPlaying, 'Morning Show');
+  assert.equal(p.programs.length, 1);
+  assert.equal(p.programs[0].title, 'Morning Show');
+  assert.ok(p.programs[0].end > p.programs[0].start);
   const ps = await reg.resolve('pluto:p1');
   assert.equal(ps.type, 'hls');
   assert.ok(ps.url.startsWith('https://stitch.example/v2/stitch/hls/channel/p1/master.m3u8?a=1&b=2&jwt=TOK'));
 
   assert.equal(by('tubi:11').playable, true);
   assert.equal(by('tubi:11').nowPlaying, 'Live Now');
+  assert.equal(by('tubi:11').programs[0].title, 'Live Now');
   assert.equal((await reg.resolve('tubi:11')).url, 'https://tubi/11.m3u8');
   const drm = by('tubi:12');
   assert.equal(drm.playable, false);

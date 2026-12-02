@@ -2,7 +2,7 @@
 // Reads Tubi's public live-TV guide (the one tubitv.com/live uses, no login).
 // Some Tubi channels are DRM protected (they carry a license server). We never
 // try to get around that: those channels are listed but open in the browser.
-const { getJson, request, chunk, currentProgram, extractJsonAfter } = require('./util');
+const { getJson, request, chunk, currentProgram, extractJsonAfter, toPrograms } = require('./util');
 
 // The channel list (grouped by genre) is part of the public tubitv.com/live
 // page. The programming feed then gives each channel's details and stream.
@@ -78,6 +78,12 @@ module.exports = function createTubi(ctx) {
           logo: imageOf(r),
           description: r.description || '',
           nowPlaying: p ? p.title : null,
+          programs: toPrograms(r.programs, t => ({
+            title: t.title,
+            subtitle: t.episode_title || '',
+            start: Date.parse(t.start_time),
+            end: Date.parse(t.end_time),
+          })),
           playable: !!stream.url,
           drm: stream.drm,
           webUrl: `https://tubitv.com/live/${id}`,

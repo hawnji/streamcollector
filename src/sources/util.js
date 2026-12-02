@@ -76,4 +76,17 @@ function extractJsonAfter(text, marker) {
   return null;
 }
 
-module.exports = { extractJsonAfter, setFetch, request, getJson, uuid, chunk, currentProgram };
+// Normalize a schedule to [{title, subtitle, start, end}] (times in ms),
+// keeping programs that end after `from` and start before `to`, sorted.
+const GUIDE_HOURS = 6;
+function toPrograms(items, pick, { from = Date.now() - 60 * 60 * 1000, to = Date.now() + (GUIDE_HOURS + 1) * 3600 * 1000 } = {}) {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set();
+  return items.map(pick)
+    .filter(p => p && p.title && Number.isFinite(p.start) && Number.isFinite(p.end) && p.end > p.start && p.end > from && p.start < to)
+    .filter(p => (seen.has(p.start) ? false : seen.add(p.start)))
+    .sort((a, b) => a.start - b.start)
+    .slice(0, 40);
+}
+
+module.exports = { toPrograms, GUIDE_HOURS, extractJsonAfter, setFetch, request, getJson, uuid, chunk, currentProgram };

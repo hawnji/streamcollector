@@ -45,6 +45,8 @@ function el(tag, attrs = {}, ...kids) {
 function showView(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === name));
+  state.view = name;
+  if (name === 'guide') renderGuide(true);
 }
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showView(t.dataset.view)));
 
@@ -61,6 +63,8 @@ async function loadCatalog(force = false) {
     renderSources();
     renderCategories();
     renderCatalog();
+    fillGuideFilters();
+    if (state.view === 'guide') renderGuide();
     restoreWatching();
   } catch (e) {
     $('#catalogStatus').textContent = `Could not load channels: ${e.message}`;
@@ -93,7 +97,8 @@ function visibleChannels() {
     if (state.filter === 'playable' && !c.playable) return false;
     if (state.category && c.category !== state.category) return false;
     if (terms.length) {
-      const hay = `${c.name} ${c.category} ${c.sourceName} ${c.nowPlaying || ''} ${c.description || ''}`.toLowerCase();
+      const p = programAt(c);
+      const hay = `${c.name} ${c.category} ${c.sourceName} ${p ? p.title : c.nowPlaying || ''} ${c.description || ''}`.toLowerCase();
       return terms.every(t => hay.includes(t));
     }
     return true;
@@ -118,6 +123,39 @@ function initials(name) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 }
 
+/* ---------- Schedules ---------- */
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const fmtTime = ms => timeFmt.format(new Date(ms));
+
+function programAt(c, t = Date.now()) {
+  return (c.programs || []).find(p => p.start <= t && t < p.end) || null;
+}
+function nextProgram(c, t = Date.now()) {
+  return (c.programs || []).find(p => p.start > t) || null;
+}
+
+// Fill a card's "on now" / "up next" lines.
+function fillNow(card, c) {
+  const nowEl = card.querySelector('.now');
+  const nextEl = card.querySelector('.next');
+  const p = programAt(c);
+  const title = p ? p.title : c.nowPlaying;
+  nowEl.textContent = title ? (p ? `${title} · until ${fmtTime(p.end)}` : title) : '';
+  nowEl.title = title ? `On now: ${title}${p && p.subtitle ? ` (${p.subtitle})` : ''}` : '';
+  nowEl.style.display = title ? '' : 'none';
+  const n = nextProgram(c);
+  nextEl.textContent = n ? `Next: ${n.title} at ${fmtTime(n.start)}` : '';
+  nextEl.style.display = n ? '' : 'none';
+}
+
+// Keep "on now" current without rebuilding the catalog.
+setInterval(() => {
+  document.querySelectorAll('#catalog .card[data-key]').forEach(card => {
+    const c = state.byKey.get(card.dataset.key);
+    if (c) fillNow(card, c);
+  });
+}, 60 * 1000);
+
 function channelCard(c) {
   const watching = state.watching.some(w => w.key === c.key);
   const fav = state.favorites.has(c.key);
@@ -141,16 +179,19 @@ function channelCard(c) {
     ? el('button', { class: `btn ${watching ? 'added' : ''}`, onclick: () => (watching ? removeTile(c.key) : addTile(c.key)) }, watching ? '✓ Watching' : '＋ Watch')
     : el('button', { class: 'btn', onclick: () => api.openExternal(c.webUrl) }, 'Open in browser ↗');
 
-  return el('div', { class: `card ${c.playable ? '' : 'has-web'}` },
+  const card = el('div', { class: `card ${c.playable ? '' : 'has-web'}`, 'data-key': c.key },
     art,
     el('div', { class: 'body' },
       el('div', { class: 'title', title: c.name }, c.number ? `${c.number} · ${c.name}` : c.name),
       el('div', { class: 'sub' }, c.category),
       el('div', { class: 'srcline' }, [c.sourceName, c.playsInPage ? 'Web player' : null, !c.playable ? (c.drm ? 'Protected, opens in browser' : 'Opens in browser') : null].filter(Boolean).join(' · ')),
-      c.nowPlaying ? el('div', { class: 'now', title: c.nowPlaying }, c.nowPlaying) : null),
+      el('div', { class: 'now', 'data-now': c.key }),
+      el('div', { class: 'next', 'data-next': c.key })),
     el('div', { class: 'actions' },
       actions,
       c.playable ? el('button', { class: 'btn secondary', title: 'Open on the service website', onclick: () => api.openExternal(c.webUrl) }, '↗') : null));
+  fillNow(card, c);
+  return card;
 }
 
 let renderToken = 0;
@@ -517,6 +558,137 @@ function restoreWatching() {
 
 $('#clearAll').addEventListener('click', () => [...state.watching].forEach(w => removeTile(w.key)));
 
+/* ---------- Guide ----------
+   A TV-style schedule: one row per channel, programs laid out on a timeline
+   starting at the current half hour. Click a program to watch the channel. */
+const GUIDE_HOURS = 6;
+const PX_PER_MIN = 5;
+const GUIDE_NAME_W = 220;
+
+function guideStart() {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() < 30 ? 0 : 30, 0, 0);
+  return d.getTime();
+}
+
+function fillGuideFilters() {
+  const srcSel = $('#guideSource');
+  const catSel = $('#guideCategory');
+  const keepSrc = srcSel.value, keepCat = catSel.value;
+  const sources = [...new Map(state.channels.map(c => [c.source, c.sourceName])).entries()];
+  srcSel.replaceChildren(el('option', { value: '' }, 'All sources'), ...sources.map(([id, name]) => el('option', { value: id }, name)));
+  const cats = [...new Set(state.channels.map(c => c.category))].sort((a, b) => a.localeCompare(b));
+  catSel.replaceChildren(el('option', { value: '' }, 'All categories'), ...cats.map(c => el('option', { value: c }, c)));
+  srcSel.value = keepSrc; catSel.value = keepCat;
+}
+
+function guideChannels() {
+  const src = $('#guideSource').value;
+  const cat = $('#guideCategory').value;
+  const only = $('#guideOnlySched').checked;
+  const q = state.query.trim().toLowerCase();
+  const terms = q ? q.split(/\s+/) : [];
+  const t0 = guideStart(), t1 = t0 + GUIDE_HOURS * 3600 * 1000;
+  return state.channels.filter(c => {
+    if (src && c.source !== src) return false;
+    if (cat && c.category !== cat) return false;
+    const progs = (c.programs || []).filter(p => p.end > t0 && p.start < t1);
+    if (only && !progs.length) return false;
+    if (terms.length) {
+      const hay = `${c.name} ${c.category} ${c.sourceName} ${progs.map(p => p.title).join(' ')}`.toLowerCase();
+      if (!terms.every(t => hay.includes(t))) return false;
+    }
+    return true;
+  });
+}
+
+function watchFromGuide(c) {
+  if (!c.playable) return api.openExternal(c.webUrl);
+  addTile(c.key);
+  showView('watch');
+}
+
+let guideToken = 0;
+function renderGuide(scrollToNow = false) {
+  const list = guideChannels();
+  const t0 = guideStart();
+  const width = GUIDE_HOURS * 60 * PX_PER_MIN;
+  const grid = $('#guideGrid');
+  grid.replaceChildren();
+  grid.style.width = `${GUIDE_NAME_W + width}px`;
+  const withSched = state.channels.filter(c => (c.programs || []).length).length;
+  $('#guideStatus').textContent = `${list.length} channels · ${withSched} of ${state.channels.length} have a schedule`;
+
+  // Header: times every half hour.
+  const head = el('div', { class: 'g-row g-head' }, el('div', { class: 'g-name' }, new Date(t0).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })));
+  const times = el('div', { class: 'g-line', style: `width:${width}px` });
+  for (let m = 0; m < GUIDE_HOURS * 60; m += 30) {
+    times.append(el('div', { class: 'g-time', style: `left:${m * PX_PER_MIN}px;width:${30 * PX_PER_MIN}px` }, fmtTime(t0 + m * 60000)));
+  }
+  head.append(times);
+  grid.append(head);
+  grid.append(el('div', { class: 'g-nowline', id: 'guideNowLine' }));
+  positionNowLine();
+
+  if (!list.length) {
+    grid.append(el('div', { class: 'g-empty' }, state.channels.length ? 'No channels match. Try another source or category, or untick "Only channels with a schedule".' : 'Loading channels…'));
+    return;
+  }
+
+  const token = ++guideToken;
+  let i = 0;
+  const step = () => {
+    if (token !== guideToken) return;
+    const frag = document.createDocumentFragment();
+    for (const end = Math.min(i + 60, list.length); i < end; i++) frag.append(guideRow(list[i], t0, width));
+    grid.append(frag);
+    if (i < list.length) requestAnimationFrame(step);
+  };
+  step();
+  if (scrollToNow) $('#guideScroll').scrollLeft = 0;
+}
+
+function guideRow(c, t0, width) {
+  const t1 = t0 + GUIDE_HOURS * 3600 * 1000;
+  const now = Date.now();
+  const logo = c.logo ? el('img', { src: c.logo, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null;
+  if (logo) logo.addEventListener('error', () => logo.remove());
+  const name = el('button', { class: 'g-name', title: c.playable ? `Watch ${c.name}` : `Open ${c.name} in your browser`, onclick: () => watchFromGuide(c) },
+    logo, el('span', { class: 'g-chan' }, el('b', {}, c.name), el('small', {}, c.sourceName)));
+  const line = el('div', { class: 'g-line', style: `width:${width}px` });
+  const progs = (c.programs || []).filter(p => p.end > t0 && p.start < t1);
+  if (!progs.length) line.append(el('div', { class: 'g-none' }, c.nowPlaying ? `On now: ${c.nowPlaying}` : 'No schedule from this source'));
+  for (const p of progs) {
+    const left = Math.max(0, (p.start - t0) / 60000) * PX_PER_MIN;
+    const right = Math.min(GUIDE_HOURS * 60, (p.end - t0) / 60000) * PX_PER_MIN;
+    const live = p.start <= now && now < p.end;
+    line.append(el('button', {
+      class: `g-prog ${live ? 'live' : ''} ${p.end <= now ? 'past' : ''}`,
+      style: `left:${left}px;width:${Math.max(2, right - left - 2)}px`,
+      title: `${p.title}${p.subtitle ? ` (${p.subtitle})` : ''}\n${fmtTime(p.start)} - ${fmtTime(p.end)}\n${c.name} · ${c.sourceName}`,
+      onclick: () => watchFromGuide(c),
+    }, el('span', { class: 'g-title' }, p.title), el('span', { class: 'g-times' }, `${fmtTime(p.start)} - ${fmtTime(p.end)}`)));
+  }
+  return el('div', { class: 'g-row' }, name, line);
+}
+
+function positionNowLine() {
+  const line = $('#guideNowLine');
+  if (!line) return;
+  const x = (Date.now() - guideStart()) / 60000 * PX_PER_MIN;
+  line.style.left = `${GUIDE_NAME_W + x}px`;
+}
+
+let lastGuideStart = guideStart();
+setInterval(() => {
+  // Move the "now" line each minute; rebuild when a new half hour starts.
+  if (guideStart() !== lastGuideStart) { lastGuideStart = guideStart(); if (state.view === 'guide') renderGuide(); }
+  else positionNowLine();
+}, 60 * 1000);
+
+['#guideSource', '#guideCategory', '#guideOnlySched'].forEach(s => $(s).addEventListener('change', () => renderGuide()));
+$('#guideNow').addEventListener('click', () => { $('#guideScroll').scrollLeft = 0; $('#guideScroll').scrollTop = 0; });
+
 /* ---------- Blocks / List view ---------- */
 function setCatalogMode(mode) {
   state.catalogMode = mode === 'list' ? 'list' : 'grid';
@@ -531,7 +703,10 @@ setCatalogMode(store.get('catalogMode', 'grid'));
 let searchTimer;
 $('#search').addEventListener('input', e => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { state.query = e.target.value; showView('browse'); renderCatalog(); }, 150);
+  searchTimer = setTimeout(() => {
+    state.query = e.target.value;
+    if (state.view === 'guide') renderGuide(); else { showView('browse'); renderCatalog(); }
+  }, 150);
 });
 document.querySelectorAll('.filter[data-filter]').forEach(b => b.addEventListener('click', () => {
   state.filter = b.dataset.filter;
