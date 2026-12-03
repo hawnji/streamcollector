@@ -118,6 +118,7 @@ const routes = {
     '#EXTINF:-1 group-title="UK",Some Channel', 'https://www.youtube.com/@x/live',
   ].join('\n'),
   'i.mjh.nz/all/raw-tv.m3u8': () => '#EXTM3U x-tvg-url="https://i.mjh.nz/all/epg.xml.gz"\n#EXTINF:-1 tvg-id="mjh-seven-syd" group-title="Sydney",Seven\n#EXTVLCOPT:http-user-agent=otg/1.5.1\nhttps://i.mjh.nz/.r/seven-syd.m3u8\n',
+  'lists.example/packed.m3u.gz': () => zlib.gzipSync(Buffer.from('#EXTM3U\n#EXTINF:-1,Packed One\nhttps://cdn/p1.m3u8\n')),
   'i.mjh.nz/all/epg.xml.gz': () => zlib.gzipSync(Buffer.from('<tv></tv>')),
 };
 util.setFetch(async url => {
@@ -153,6 +154,9 @@ util.setFetch(async url => {
 
   await assert.rejects(m.addPlaylist({ url: 'https://lists.example/missing.m3u' }));
   await assert.rejects(m.addPlaylist({ text: 'not a playlist', fileName: 'x.m3u' }), /No channels/);
+  const packed = await m.addPlaylist({ url: 'https://lists.example/packed.m3u.gz' });
+  assert.equal(packed.count, 1, 'gzip playlist by address');
+  m.removePlaylist(packed.playlist.id);
   const added = await m.addPlaylist({ url: 'https://lists.example/my.m3u' });
   assert.equal(added.count, 2);
   assert.equal(added.playlist.name, 'lists.example');

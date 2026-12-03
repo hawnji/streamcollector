@@ -6,6 +6,7 @@ const util = require('./sources/util');
 const { Registry } = require('./sources');
 const { VodRegistry } = require('./vod');
 const { IptvManager } = require('./iptv');
+const { decodeGuide } = require('./iptv/xmltv');
 const { setupUpdates } = require('./updater');
 
 function jsonFile(file) {
@@ -178,12 +179,12 @@ app.whenReady().then(() => {
   ipcMain.handle('iptv:addPlaylistFile', wrap(async (e, opts) => {
     const pick = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
       title: 'Choose an M3U playlist', properties: ['openFile'],
-      filters: [{ name: 'Playlists', extensions: ['m3u', 'm3u8', 'txt'] }, { name: 'All files', extensions: ['*'] }],
+      filters: [{ name: 'Playlists', extensions: ['m3u', 'm3u8', 'txt', 'gz'] }, { name: 'All files', extensions: ['*'] }],
     });
     if (pick.canceled || !pick.filePaths[0]) return { canceled: true };
     const file = pick.filePaths[0];
     if (fs.statSync(file).size > 50 * 1024 * 1024) throw new Error('That file is too large for a playlist.');
-    return iptv.addPlaylist({ name: opts.name, text: fs.readFileSync(file, 'utf8'), fileName: path.basename(file), epgUrl: opts.epgUrl });
+    return iptv.addPlaylist({ name: opts.name, text: decodeGuide(fs.readFileSync(file)), fileName: path.basename(file), epgUrl: opts.epgUrl });
   }));
   ipcMain.handle('iptv:updatePlaylist', wrap((_e, id, patch) => ({ playlist: iptv.updatePlaylist(id, patch || {}) })));
   ipcMain.handle('iptv:removePlaylist', wrap((_e, id) => { iptv.removePlaylist(id); return {}; }));

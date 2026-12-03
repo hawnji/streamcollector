@@ -65,7 +65,7 @@ function parseXmltv(xml, { wanted, names = new Map(), from, to }) {
 // Guides are often gzipped (.xml.gz).
 function decodeGuide(buf) {
   const b = Buffer.from(buf);
-  if (b[0] === 0x1f && b[1] === 0x8b) return zlib.gunzipSync(b).toString('utf8');
+  if (b[0] === 0x1f && b[1] === 0x8b) return zlib.gunzipSync(b, { maxOutputLength: 400 * 1024 * 1024 }).toString('utf8');
   return b.toString('utf8');
 }
 

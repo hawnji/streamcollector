@@ -148,7 +148,7 @@ class IptvManager {
     let text;
     if (pl.url) {
       const res = await request(pl.url, { headers: { Accept: '*/*' }, timeoutMs: 60000 });
-      text = await res.text();
+      text = decodeGuide(Buffer.from(await res.arrayBuffer())); // plain or gzip (.m3u.gz)
       try { fs.writeFileSync(path.join(this.dir, 'playlists', `${pl.id}.m3u`), text); } catch (_) {}
     } else {
       text = fs.readFileSync(path.join(this.dir, 'playlists', `${pl.id}.m3u`), 'utf8');
@@ -178,7 +178,7 @@ class IptvManager {
       this.playlistCache.set(id, { at: Date.now(), parsed });
     } else throw new Error('Give a playlist address or choose a file.');
     if (!parsed.entries.length) throw new Error('No channels were found in that playlist. Check that it is an M3U playlist.');
-    pl.name = String(name || '').trim() || (pl.url ? new URL(pl.url).hostname : pl.fileName.replace(/\.m3u8?$/i, ''));
+    pl.name = String(name || '').trim() || (pl.url ? new URL(pl.url).hostname : pl.fileName.replace(/\.gz$/i, '').replace(/\.m3u8?$/i, ''));
     const s = this.settings();
     s.playlists.push(pl);
     this.save(s);
