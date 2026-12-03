@@ -397,7 +397,10 @@ async function startPlayback(w) {
   } catch (e) { res = { type: 'web', reason: e.message }; }
   if (!state.watching.includes(w) || w.gen !== gen) return; // removed or restarted while loading
   if (!res) return showFallback(w, 'Nothing in this collection could play.');
-  if (res.type === 'page') return startPage(w, res.url, gen, res.focus !== false);
+  if (res.type === 'page') {
+    w.pageFail = res.failText ? { text: res.failText, reason: res.failReason || 'The player could not play this here.' } : null;
+    return startPage(w, res.url, gen, res.focus !== false);
+  }
   w.alts = res.alts || 0;
   if (res.type === 'file') return startFile(w, res.url, gen);
   if (res.type !== 'hls') return showFallback(w, res.reason);
@@ -542,15 +545,24 @@ const FOCUS_CSS = `
 html.sc-focus-on, html.sc-focus-on body { overflow: hidden !important; background: #000 !important; }
 video.sc-focus { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important;
   max-width: none !important; max-height: none !important; z-index: 2147483647 !important;
-  background: #000 !important; object-fit: contain !important; transform: none !important; }`;
+  background: #000 !important; object-fit: contain !important; transform: none !important; visibility: visible !important; }
+/* Everything except the video (and the elements it sits in) is hidden, and
+   the elements around it lose transforms and effects, which would otherwise
+   pin the video inside the page layout under menus and info panels. */
+html.sc-focus-on body *:not(.sc-focus-path):not(.sc-focus) { visibility: hidden !important; }
+html.sc-focus-on .sc-focus-path { visibility: visible !important; transform: none !important; filter: none !important;
+  perspective: none !important; contain: none !important; will-change: auto !important; backdrop-filter: none !important;
+  clip-path: none !important; mask: none !important; z-index: auto !important; }`;
 
-const focusScript = on => `(() => {
+const focusScript = (on, failText = '') => `(() => {
   const root = document.documentElement;
   if (!document.getElementById('sc-focus-style')) {
     const st = document.createElement('style'); st.id = 'sc-focus-style'; st.textContent = ${JSON.stringify(FOCUS_CSS)};
     root.appendChild(st);
   }
   const vids = [...document.querySelectorAll('video')];
+  const failText = ${JSON.stringify(failText || '')};
+  if (failText && (document.body && document.body.innerText || '').includes(failText)) return 'failed';
   if (!${on}) { vids.forEach(v => v.classList.remove('sc-focus')); root.classList.remove('sc-focus-on'); return vids.some(v => !v.paused) ? 'playing' : 'none'; }
   let best = null, score = 0;
   for (const v of vids) {
@@ -559,7 +571,11 @@ const focusScript = on => `(() => {
     if (s > score) { score = s; best = v; }
   }
   vids.forEach(v => { if (v !== best) v.classList.remove('sc-focus'); });
+  const path = new Set();
+  for (let p = best && best.parentElement; p && p !== document.documentElement; p = p.parentElement) path.add(p);
+  document.querySelectorAll('.sc-focus-path').forEach(p => { if (!path.has(p)) p.classList.remove('sc-focus-path'); });
   if (!best) { root.classList.remove('sc-focus-on'); return 'none'; }
+  path.forEach(p => p.classList.add('sc-focus-path'));
   best.classList.add('sc-focus'); root.classList.add('sc-focus-on');
   if (best.paused) best.play().catch(() => {});
   return best.paused ? 'paused' : 'playing';
@@ -589,7 +605,9 @@ function startPage(w, url, gen, focus = true) {
   const tick = async () => {
     if (w.webview !== wv || w.gen !== gen) return;
     let status = 'none';
-    try { status = await wv.executeJavaScript(focusScript(w.pageFocus)); } catch (_) { return; }
+    try { status = await wv.executeJavaScript(focusScript(w.pageFocus, w.pageFail && w.pageFail.text)); } catch (_) { return; }
+    // The service's own player says it can't play this here.
+    if (status === 'failed') return showFallback(w, w.pageFail.reason);
     // Web players sometimes reset their volume; keep the tile's setting.
     if (!w.muted && w.volume * master.volume < 1) wv.executeJavaScript(volumeScript(w.volume * master.volume)).catch(() => {});
     if (status === 'playing' && !w.ready) {

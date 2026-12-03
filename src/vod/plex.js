@@ -79,7 +79,14 @@ module.exports = function createPlexVod() {
     async resolve(item) {
       if (item.type === 'movie' && item.ratingKey) {
         const uri = encodeURIComponent(`provider://tv.plex.provider.vod/library/metadata/${item.ratingKey}`);
-        return { type: 'page', url: `${BASE}/watch/movie/${item.id}?uri=${uri}` };
+        return {
+          type: 'page',
+          url: `${BASE}/watch/movie/${item.id}?uri=${uri}`,
+          // Many Plex movies are protected with Widevine DRM, which this app
+          // (stock Electron) doesn't have: Plex's player then shows this.
+          failText: 'There was an error loading the video',
+          failReason: "Plex couldn't play this title in the app. Plex protects many of its movies with DRM (Widevine), which the app doesn't include, so it plays on Plex's website instead.",
+        };
       }
       // Shows: open the show's page in the tile so an episode can be picked.
       return { type: 'page', url: item.webUrl, focus: false };
