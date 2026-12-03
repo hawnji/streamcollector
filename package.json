@@ -8,7 +8,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node test/adapters.test.js && node test/scan.test.js && node test/vod.test.js",
+    "test": "node test/adapters.test.js && node test/scan.test.js && node test/vod.test.js && node test/iptv.test.js",
     "dist": "electron-builder --win portable nsis",
     "dist:zip": "electron-builder --win zip"
   },

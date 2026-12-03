@@ -19,6 +19,14 @@ contextBridge.exposeInMainWorld('api', {
   vodEpisodes: item => ipcRenderer.invoke('vod:episodes', item),
   vodResolve: item => ipcRenderer.invoke('vod:resolve', item),
   vodChannelItem: (id, coll, index) => ipcRenderer.invoke('vod:channelItem', id, coll, index),
+  iptvLoad: force => ipcRenderer.invoke('iptv:load', force),
+  iptvOrgOptions: force => ipcRenderer.invoke('iptv:orgOptions', force),
+  iptvSetOrg: patch => ipcRenderer.invoke('iptv:setOrg', patch),
+  iptvAddPlaylist: opts => ipcRenderer.invoke('iptv:addPlaylist', opts),
+  iptvAddPlaylistFile: opts => ipcRenderer.invoke('iptv:addPlaylistFile', opts),
+  iptvUpdatePlaylist: (id, patch) => ipcRenderer.invoke('iptv:updatePlaylist', id, patch),
+  iptvRemovePlaylist: id => ipcRenderer.invoke('iptv:removePlaylist', id),
+  iptvResolve: (key, alt) => ipcRenderer.invoke('iptv:resolve', key, alt),
   onScanProgress: fn => {
     const h = (_e, msg) => fn(msg);
     ipcRenderer.on('scan:progress', h);

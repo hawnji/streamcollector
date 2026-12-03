@@ -25,8 +25,11 @@ const state = {
 };
 
 // A tile's channel: a live channel, an on-demand title or a collection channel.
-const channelFor = key => state.byKey.get(key) || state.vodItems.get(key);
+const channelFor = key => state.byKey.get(key) || state.vodItems.get(key) || iptv.byKey.get(key);
 const isVodKey = key => /^vod(ch)?:/.test(key);
+const isIptvKey = key => key.startsWith('iptv:');
+// IPTV tab state (declared early: the tile code looks channels up here).
+const iptv = { channels: [], byKey: new Map(), sources: [], group: null, query: '', loaded: false, loading: false };
 
 function toast(msg) {
   const t = $('#toast');
@@ -54,6 +57,7 @@ function showView(name) {
   state.view = name;
   if (name === 'guide') renderGuide(true);
   if (name === 'ondemand') initVod();
+  if (name === 'iptv' && !iptv.loaded && !iptv.loading) loadIptv(false);
 }
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showView(t.dataset.view)));
 
@@ -227,6 +231,7 @@ function toggleFavorite(key) {
   if (state.favorites.has(key)) state.favorites.delete(key); else state.favorites.add(key);
   store.set('favorites', [...state.favorites]);
   renderCatalog();
+  if (isIptvKey(key)) renderIptv();
 }
 
 /* ---------- Multiview ---------- */
@@ -236,7 +241,7 @@ function updateWatchUi() {
   $('#emptyWatch').style.display = n ? 'none' : 'flex';
   $('#grid').style.display = n ? 'grid' : 'none';
   applyLayout();
-  store.set('watching', state.watching.map(w => w.key));
+  store.set('watching', [...state.watching.map(w => w.key), ...pendingRestore]);
   const vodTiles = {};
   for (const w of state.watching) if (isVodKey(w.key) && state.vodItems.has(w.key)) vodTiles[w.key] = state.vodItems.get(w.key);
   store.set('vodTiles', vodTiles);
@@ -356,10 +361,10 @@ function showFallback(w, reason) {
   destroyPlayer(w);
   overlay(w, [
     el('div', {}, el('b', {}, c ? c.name : 'Channel')),
-    el('div', { class: 'msg' }, `${reason || 'This stream could not play in the app.'} You can still watch it on the service's own website.`),
+    el('div', { class: 'msg' }, `${reason || 'This stream could not play in the app.'}${c && c.webUrl ? " You can still try the service's own website." : ''}`),
     el('div', { class: 'row' },
-      el('button', { class: 'btn', onclick: () => c && api.openExternal(c.webUrl) }, 'Open in browser ↗'),
-      el('button', { class: 'btn secondary', onclick: () => { w.rescanned = false; startPlayback(w); } }, 'Retry')),
+      c && c.webUrl ? el('button', { class: 'btn', onclick: () => api.openExternal(c.webUrl) }, 'Open in browser ↗') : null,
+      el('button', { class: 'btn secondary', onclick: () => { w.rescanned = false; w.alt = 0; startPlayback(w); } }, 'Retry')),
   ]);
 }
 
@@ -383,11 +388,13 @@ async function startPlayback(w) {
   try {
     if (c && c.vodChannel) res = await nextChannelItem(w, c);
     else if (c && c.vod) res = await api.vodResolve(c.vod);
+    else if (isIptvKey(w.key)) res = await api.iptvResolve(w.key, w.alt || 0);
     else res = await api.resolveStream(w.key);
   } catch (e) { res = { type: 'web', reason: e.message }; }
   if (!state.watching.includes(w) || w.gen !== gen) return; // removed or restarted while loading
   if (!res) return showFallback(w, 'Nothing in this collection could play.');
   if (res.type === 'page') return startPage(w, res.url, gen, res.focus !== false);
+  w.alts = res.alts || 0;
   if (res.type === 'file') return startFile(w, res.url, gen);
   if (res.type !== 'hls') return showFallback(w, res.reason);
   w.video.controls = !!(c && c.vod); // on-demand titles can be paused and seeked
@@ -455,7 +462,7 @@ function startFile(w, url, gen) {
   video.onerror = () => {
     if (w.gen !== gen) return;
     if (c && c.vodChannel) { toast('Skipping a video that would not play.'); return advanceChannel(w); }
-    showFallback(w, 'This video file could not play in the app.');
+    tryRescan(w, 'This video file could not play in the app.');
   };
   video.onended = () => { if (w.gen === gen && c && c.vodChannel) advanceChannel(w); };
   video.src = url;
@@ -496,6 +503,15 @@ function advanceChannel(w) {
 // pages are scanned again, other sources reload their guide.
 async function tryRescan(w, why) {
   if (isVodKey(w.key)) return showFallback(w, why);
+  if (isIptvKey(w.key)) {
+    // IPTV channels often have several addresses: try the next one.
+    if ((w.alt || 0) + 1 < (w.alts || 0)) {
+      w.alt = (w.alt || 0) + 1;
+      toast(`Trying another address for this channel (${w.alt + 1} of ${w.alts}).`);
+      return startPlayback(w);
+    }
+    return showFallback(w, `${why} IPTV streams often go offline, move, or only work in some countries.`);
+  }
   if (w.rescanned) return showFallback(w, why);
   w.rescanned = true;
   const gen = w.gen;
@@ -632,7 +648,7 @@ function addTile(key, { quiet = false } = {}) {
   if (!anyAudible(w)) setAudio(key); else applyAudio(w);
   updateWatchUi();
   startPlayback(w);
-  if (!quiet) { toast(`Added ${c.name} to Multiview`); renderCatalog(); }
+  if (!quiet) { toast(`Added ${c.name} to Multiview`); renderCatalog(); if (isIptvKey(key)) renderIptv(); }
 }
 
 function removeTile(key) {
@@ -645,6 +661,7 @@ function removeTile(key) {
   updateWatchUi();
   renderCatalog();
   if (isVodKey(key)) { state.vodItems.delete(key); renderVodGrid(); }
+  if (isIptvKey(key)) renderIptv();
 }
 
 function toggleFullscreen(w) {
@@ -652,15 +669,16 @@ function toggleFullscreen(w) {
   else w.el.requestFullscreen().catch(() => {});
 }
 
-// Read before the first save below, which would overwrite it.
-const savedWatching = store.get('watching', []);
-let restored = false;
-function restoreWatching() {
-  if (restored) return;
-  restored = true;
-  const keys = savedWatching.filter(k => channelFor(k) && channelFor(k).playable);
-  for (const k of keys) addTile(k, { quiet: true });
+// Tiles from last time. Live channels come back once the catalog loads,
+// IPTV channels once the IPTV lists load.
+const pendingRestore = new Set(store.get('watching', []));
+const restoreDone = { live: false, iptv: false };
+function restoreWatching(part = 'live') {
+  const keys = [...pendingRestore].filter(k => channelFor(k) && channelFor(k).playable);
+  for (const k of keys) { pendingRestore.delete(k); addTile(k, { quiet: true }); }
   if (keys.length) renderCatalog();
+  restoreDone[part] = true;
+  if (restoreDone.live && restoreDone.iptv) pendingRestore.clear();
 }
 
 $('#clearAll').addEventListener('click', () => [...state.watching].forEach(w => removeTile(w.key)));
@@ -801,6 +819,7 @@ function setCatalogMode(mode) {
   state.catalogMode = mode === 'list' ? 'list' : 'grid';
   store.set('catalogMode', state.catalogMode);
   $('#catalog').classList.toggle('list', state.catalogMode === 'list');
+  $('#iptvGrid').classList.toggle('list', state.catalogMode === 'list');
   document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === state.catalogMode));
 }
 document.querySelectorAll('#viewSeg button').forEach(b => b.addEventListener('click', () => setCatalogMode(b.dataset.mode)));
@@ -1155,6 +1174,225 @@ $('#vodSearchForm').addEventListener('submit', e => {
 });
 $('#vodQuery').addEventListener('search', () => { if (!$('#vodQuery').value && vod.mode === 'search' && vod.collection) selectVodCollection(vod.collection); });
 
+/* ---------- IPTV (test tab) ----------
+   iptv-org's public channel list (only the countries, categories and
+   languages you choose) plus your own M3U playlists. Kept apart from Live
+   and Guide while it's being tested. */
+async function loadIptv(force) {
+  if (iptv.loading) return;
+  iptv.loading = true;
+  $('#iptvStatus').textContent = force ? 'Downloading lists and guides again…' : 'Loading IPTV channels…';
+  $('#iptvRefresh').disabled = true;
+  try {
+    const { channels, sources } = await api.iptvLoad(force);
+    iptv.channels = channels.sort((a, b) => a.sourceName.localeCompare(b.sourceName) || a.name.localeCompare(b.name));
+    iptv.byKey = new Map(channels.map(c => [c.key, c]));
+    iptv.sources = sources;
+    iptv.loaded = true;
+    if (iptv.group && !channels.some(c => c.category === iptv.group)) iptv.group = null;
+    renderIptvSources();
+    renderIptvGroups();
+    renderIptv();
+    restoreWatching('iptv');
+  } catch (e) {
+    $('#iptvStatus').textContent = `Could not load IPTV channels: ${e.message}`;
+  } finally {
+    iptv.loading = false;
+    $('#iptvRefresh').disabled = false;
+  }
+}
+
+function renderIptvSources() {
+  const ul = $('#iptvSources');
+  ul.replaceChildren();
+  for (const s of iptv.sources) {
+    const dot = !s.enabled ? 'off' : s.ok ? (s.needsFilter ? '' : 'ok') : 'bad';
+    const box = el('input', { type: 'checkbox', checked: s.enabled, title: s.enabled ? 'Turn off' : 'Turn on',
+      onchange: async e => {
+        if (s.kind === 'org') await api.iptvSetOrg({ enabled: e.target.checked });
+        else await api.iptvUpdatePlaylist(s.id, { enabled: e.target.checked });
+        loadIptv(false);
+      } });
+    const row = el('li', {}, box, el('span', { class: `dot ${dot}` }), el('span', { class: 'name', title: s.url || s.fileName || '' }, s.name),
+      el('span', { class: 'meta' }, s.enabled ? String(s.count || 0) : 'off'));
+    if (s.kind === 'org') row.append(el('button', { class: 'icon-btn', title: 'Choose countries, categories and languages', onclick: openOrgDialog }, '⚙'));
+    else {
+      row.append(el('button', { class: 'icon-btn', title: 'Edit name and guide', onclick: () => openPlaylistDialog(s) }, '✎'));
+      row.append(el('button', { class: 'icon-btn', title: 'Remove this playlist', onclick: async () => {
+        await api.iptvRemovePlaylist(s.id);
+        toast(`Removed ${s.name}`);
+        loadIptv(false);
+      } }, '✕'));
+    }
+    const notes = [];
+    let bad = false;
+    if (!s.ok) { notes.push(s.error); bad = true; }
+    if (s.kind === 'org' && s.enabled && s.ok) {
+      if (s.needsFilter) notes.push('Pick channels with ⚙ to load some.');
+      else if (s.capped) notes.push(`Showing the first ${s.count} of ${s.total}. Narrow your choices to see the rest.`);
+      if (s.stale) notes.push(`Couldn't update, using the saved list (${s.stale}).`);
+    }
+    if (s.guideError) { notes.push(`Guide: ${s.guideError}`); bad = true; } else if (s.guideCount != null && s.enabled) notes.push(`Guide for ${s.guideCount} channel${s.guideCount === 1 ? '' : 's'}`);
+    if (notes.length) row.append(el('span', { class: `sub ${bad ? 'bad' : ''}` }, notes.join(' ')));
+    ul.append(row);
+  }
+}
+
+function renderIptvGroups() {
+  const counts = new Map();
+  for (const c of iptv.channels) counts.set(c.category, (counts.get(c.category) || 0) + 1);
+  const ul = $('#iptvGroups');
+  const mk = (label, value, n) => el('li', {}, el('button', {
+    class: `filter ${iptv.group === value ? 'active' : ''}`,
+    onclick: () => { iptv.group = iptv.group === value ? null : value; renderIptvGroups(); renderIptv(); },
+  }, el('span', {}, label), el('span', { class: 'count' }, String(n))));
+  ul.replaceChildren(mk('Any group', null, iptv.channels.length),
+    ...[...counts.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([g, n]) => mk(g, g, n)));
+}
+
+let iptvToken = 0;
+function renderIptv() {
+  if (!iptv.loaded) return;
+  const terms = iptv.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const list = iptv.channels.filter(c => {
+    if (iptv.group && c.category !== iptv.group) return false;
+    if (!terms.length) return true;
+    const p = programAt(c);
+    const hay = `${c.name} ${c.category} ${c.sourceName} ${c.country || ''} ${p ? p.title : ''}`.toLowerCase();
+    return terms.every(t => hay.includes(t));
+  });
+  const org = iptv.sources.find(s => s.kind === 'org');
+  const needsPick = !iptv.channels.length && org && org.enabled && org.needsFilter;
+  $('#iptvEmpty').style.display = needsPick ? '' : 'none';
+  $('#iptvStatus').textContent = iptv.channels.length
+    ? `${list.length} of ${iptv.channels.length} IPTV channels${iptv.group ? ` in ${iptv.group}` : ''}`
+    : needsPick ? '' : 'No IPTV channels yet. Pick iptv-org channels with ⚙ or add a playlist.';
+  const root = $('#iptvGrid');
+  root.classList.toggle('list', state.catalogMode === 'list');
+  root.replaceChildren();
+  const token = ++iptvToken;
+  let i = 0;
+  const step = () => {
+    if (token !== iptvToken) return;
+    const frag = document.createDocumentFragment();
+    for (const end = Math.min(i + 120, list.length); i < end; i++) frag.append(iptvCard(list[i]));
+    root.append(frag);
+    if (i < list.length) requestAnimationFrame(step);
+  };
+  step();
+}
+
+function iptvCard(c) {
+  const card = channelCard(c);
+  const extra = [c.country, ...(c.notes || [])].filter(Boolean).join(' · ');
+  if (extra) card.querySelector('.sub').textContent = `${c.category} · ${extra}`;
+  if (!c.webUrl) card.querySelector('.actions .secondary')?.remove();
+  return card;
+}
+
+let iptvSearchTimer;
+$('#iptvQuery').addEventListener('input', e => {
+  clearTimeout(iptvSearchTimer);
+  iptvSearchTimer = setTimeout(() => { iptv.query = e.target.value; renderIptv(); }, 150);
+});
+$('#iptvRefresh').addEventListener('click', () => loadIptv(true));
+
+// iptv-org channel picker.
+const orgPick = { countries: new Set(), categories: new Set(), languages: new Set(), options: null };
+function renderOrgList(kind) {
+  const box = $(`#orgList-${kind}`);
+  const q = (document.querySelector(`.org-filter[data-list="${kind}"]`).value || '').toLowerCase();
+  const items = (orgPick.options[kind] || []).filter(x => !q || x.name.toLowerCase().includes(q) || x.id.toLowerCase() === q);
+  // Picked ones first, so they're easy to see and untick.
+  items.sort((a, b) => orgPick[kind].has(b.id) - orgPick[kind].has(a.id));
+  box.replaceChildren(...items.map(x => {
+    const on = orgPick[kind].has(x.id);
+    return el('label', { class: on ? 'picked' : '' },
+      el('input', { type: 'checkbox', checked: on, onchange: e => {
+        if (e.target.checked) orgPick[kind].add(x.id); else orgPick[kind].delete(x.id);
+        e.target.parentElement.classList.toggle('picked', e.target.checked);
+        $(`#orgCountN-${kind}`).textContent = orgPick[kind].size ? `${orgPick[kind].size} chosen` : '';
+      } }),
+      el('span', { title: x.name }, x.name), el('small', {}, String(x.count)));
+  }));
+  $(`#orgCountN-${kind}`).textContent = orgPick[kind].size ? `${orgPick[kind].size} chosen` : '';
+}
+
+async function openOrgDialog() {
+  const dlgOrg = $('#orgDialog');
+  $('#orgMsg').className = 'progress';
+  $('#orgMsg').textContent = 'Loading iptv-org lists…';
+  ['countries', 'categories', 'languages'].forEach(k => { $(`#orgList-${k}`).replaceChildren(); });
+  document.querySelectorAll('.org-filter').forEach(i => { i.value = ''; });
+  dlgOrg.showModal();
+  const res = await api.iptvOrgOptions(false);
+  if (!res.ok) { $('#orgMsg').className = 'progress bad'; $('#orgMsg').textContent = `Couldn't load iptv-org's lists: ${res.error}`; return; }
+  orgPick.options = res;
+  for (const k of ['countries', 'categories', 'languages']) { orgPick[k] = new Set(res.filters[k] || []); renderOrgList(k); }
+  $('#orgNsfw').checked = !!res.filters.nsfw;
+  $('#orgEpg').value = res.filters.epgUrl || '';
+  $('#orgUpdated').textContent = `${res.channelCount} channels with streams, ${res.blockedCount} blocked channels left out. List from ${new Date(res.updated).toLocaleString()}.`;
+  $('#orgMsg').textContent = '';
+}
+document.querySelectorAll('.org-filter').forEach(i => i.addEventListener('input', () => orgPick.options && renderOrgList(i.dataset.list)));
+$('#orgCancel').addEventListener('click', () => $('#orgDialog').close());
+$('#orgClear').addEventListener('click', () => {
+  if (!orgPick.options) return;
+  for (const k of ['countries', 'categories', 'languages']) { orgPick[k].clear(); renderOrgList(k); }
+});
+$('#orgForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!orgPick.options) return;
+  const res = await api.iptvSetOrg({
+    countries: [...orgPick.countries], categories: [...orgPick.categories], languages: [...orgPick.languages],
+    nsfw: $('#orgNsfw').checked, epgUrl: $('#orgEpg').value.trim(), enabled: true,
+  });
+  if (!res.ok) { $('#orgMsg').className = 'progress bad'; $('#orgMsg').textContent = res.error; return; }
+  $('#orgDialog').close();
+  loadIptv(false);
+});
+$('#iptvChooseFirst').addEventListener('click', openOrgDialog);
+
+// Add or edit a playlist.
+let plEditing = null;
+function openPlaylistDialog(existing = null) {
+  plEditing = existing;
+  $('#plTitle').textContent = existing ? `Edit ${existing.name}` : 'Add a playlist';
+  $('#plSourceFields').style.display = existing ? 'none' : '';
+  $('#plSave').textContent = existing ? 'Save' : 'Add';
+  $('#plName').value = existing ? existing.name : '';
+  $('#plUrl').value = '';
+  $('#plEpg').value = existing ? existing.epgUrl || '' : '';
+  $('#plMsg').className = 'progress';
+  $('#plMsg').textContent = '';
+  $('#plDialog').showModal();
+}
+$('#iptvAddPlaylist').addEventListener('click', () => openPlaylistDialog());
+$('#plCancel').addEventListener('click', () => $('#plDialog').close());
+async function finishPlaylist(res) {
+  if (res.canceled) { $('#plMsg').textContent = ''; return; }
+  if (!res.ok) { $('#plMsg').className = 'progress bad'; $('#plMsg').textContent = res.error; return; }
+  $('#plDialog').close();
+  if (res.playlist && res.count != null) toast(`Added ${res.playlist.name}: ${res.count} channel${res.count === 1 ? '' : 's'}`);
+  await loadIptv(false);
+}
+$('#plForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const name = $('#plName').value.trim(), epgUrl = $('#plEpg').value.trim();
+  if (plEditing) return finishPlaylist(await api.iptvUpdatePlaylist(plEditing.id, { name, epgUrl }));
+  const url = $('#plUrl').value.trim();
+  if (!url) { $('#plMsg').className = 'progress bad'; $('#plMsg').textContent = 'Paste a playlist address, or choose a file.'; return; }
+  $('#plMsg').className = 'progress';
+  $('#plMsg').textContent = 'Downloading the playlist…';
+  finishPlaylist(await api.iptvAddPlaylist({ name, url, epgUrl }));
+});
+$('#plFile').addEventListener('click', async () => {
+  $('#plMsg').className = 'progress';
+  $('#plMsg').textContent = 'Choose a file…';
+  finishPlaylist(await api.iptvAddPlaylistFile({ name: $('#plName').value.trim(), epgUrl: $('#plEpg').value.trim() }));
+});
+
 updateWatchUi();
 renderSites();
 loadCatalog(false);
+loadIptv(false); // quietly, so saved IPTV tiles come back

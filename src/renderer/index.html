@@ -14,6 +14,7 @@
       <button class="tab active" data-view="browse">Live</button>
       <button class="tab" data-view="guide">Guide</button>
       <button class="tab" data-view="ondemand">On Demand</button>
+      <button class="tab" data-view="iptv" title="Testing: iptv-org channels and your own playlists">IPTV <span class="beta">test</span></button>
       <button class="tab" data-view="watch">Multiview <span id="watchCount" class="pill">0</span></button>
     </nav>
     <input id="search" type="search" placeholder="Search channels, shows, categories…" autocomplete="off">
@@ -94,6 +95,30 @@
       </div>
     </section>
 
+    <section id="iptv" class="view">
+      <aside class="sidebar">
+        <h3>IPTV sources</h3>
+        <ul id="iptvSources" class="source-list iptv-sources"></ul>
+        <button id="iptvAddPlaylist" class="ghost small full">＋ Add a playlist</button>
+        <p class="muted small iptv-note">Only add playlists you're allowed to use. Channels removed from iptv-org for copyright are never shown.</p>
+        <h3>Groups</h3>
+        <ul id="iptvGroups" class="filter-list categories"></ul>
+      </aside>
+      <div class="catalog-wrap">
+        <div class="catalog-bar">
+          <div id="iptvStatus" class="status-line">Loading IPTV channels…</div>
+          <input id="iptvQuery" type="search" placeholder="Search IPTV channels…" autocomplete="off">
+          <button id="iptvRefresh" class="ghost small" title="Download iptv-org's lists, your playlists and guides again">↻ Refresh</button>
+        </div>
+        <div id="iptvEmpty" class="iptv-empty" style="display:none">
+          <p><b>Pick which iptv-org channels to load.</b></p>
+          <p class="muted">iptv-org lists thousands of free channels from around the world. Choose countries, categories or languages first, so only the channels you want are loaded.</p>
+          <button class="btn" id="iptvChooseFirst">Choose channels…</button>
+        </div>
+        <div id="iptvGrid" class="catalog"></div>
+      </div>
+    </section>
+
     <section id="watch" class="view">
       <div class="watch-toolbar">
         <span class="label">Layout</span>
@@ -137,6 +162,54 @@
       <div class="dialog-actions">
         <button type="button" id="siteCancel" class="ghost">Cancel</button>
         <button type="submit" id="siteScan" class="btn">Scan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="orgDialog" class="wide-dialog">
+    <form id="orgForm" method="dialog">
+      <h2>Choose iptv-org channels</h2>
+      <p class="muted small">Channels that match all the boxes you use are loaded (pick at least one). Leave a box empty to allow any. <span id="orgUpdated"></span></p>
+      <div class="org-cols">
+        <div class="org-col"><h4>Countries <span class="count" id="orgCountN-countries"></span></h4><input type="search" class="org-filter" data-list="countries" placeholder="Filter countries"><div class="org-list" id="orgList-countries"></div></div>
+        <div class="org-col"><h4>Categories <span class="count" id="orgCountN-categories"></span></h4><input type="search" class="org-filter" data-list="categories" placeholder="Filter categories"><div class="org-list" id="orgList-categories"></div></div>
+        <div class="org-col"><h4>Languages <span class="count" id="orgCountN-languages"></span></h4><input type="search" class="org-filter" data-list="languages" placeholder="Filter languages"><div class="org-list" id="orgList-languages"></div></div>
+      </div>
+      <label class="check"><input id="orgNsfw" type="checkbox"><span>Show adult (NSFW) channels</span></label>
+      <label class="field">Guide (XMLTV) address, optional
+        <input id="orgEpg" type="text" placeholder="https://example.com/guide.xml.gz" autocomplete="off">
+      </label>
+      <p class="muted small">iptv-org doesn't publish schedules itself. If you have an XMLTV guide that uses iptv-org channel IDs, paste its address to see what's on.</p>
+      <div id="orgMsg" class="progress"></div>
+      <div class="dialog-actions">
+        <button type="button" id="orgClear" class="ghost">Clear choices</button>
+        <span class="spacer"></span>
+        <button type="button" id="orgCancel" class="ghost">Cancel</button>
+        <button type="submit" class="btn">Load channels</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="plDialog">
+    <form id="plForm" method="dialog">
+      <h2 id="plTitle">Add a playlist</h2>
+      <p class="muted small">Add an M3U or M3U8 playlist you're allowed to use, from a web address or a file on your PC.</p>
+      <label class="field">Name (optional)
+        <input id="plName" type="text" placeholder="My playlist" autocomplete="off">
+      </label>
+      <div id="plSourceFields">
+        <label class="field">Playlist web address
+          <input id="plUrl" type="text" placeholder="https://example.com/playlist.m3u" autocomplete="off">
+        </label>
+        <p class="muted small">or <button type="button" id="plFile" class="link">choose a playlist file…</button></p>
+      </div>
+      <label class="field">Guide (XMLTV) address, optional
+        <input id="plEpg" type="text" placeholder="Uses the playlist's own guide if it has one" autocomplete="off">
+      </label>
+      <div id="plMsg" class="progress"></div>
+      <div class="dialog-actions">
+        <button type="button" id="plCancel" class="ghost">Cancel</button>
+        <button type="submit" id="plSave" class="btn">Add</button>
       </div>
     </form>
   </dialog>

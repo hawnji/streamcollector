@@ -1,0 +1,301 @@
+// IPTV tab: iptv-org channels (filtered by country, category and language)
+// and M3U playlists the user adds by web address or file, each with an
+// optional XMLTV guide.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { request, GUIDE_HOURS } = require('../sources/util');
+const org = require('./iptvorg');
+const { parseM3U } = require('./m3u');
+const { parseXmltv, decodeGuide } = require('./xmltv');
+
+const ORG_TTL = 24 * 3600 * 1000; // iptv-org updates its lists daily
+const PLAYLIST_TTL = 3 * 3600 * 1000;
+const GUIDE_TTL = 3 * 3600 * 1000;
+const MAX_GUIDE_BYTES = 300 * 1024 * 1024;
+
+const hash = s => crypto.createHash('sha1').update(s).digest('hex').slice(0, 12);
+const isWeb = u => typeof u === 'string' && /^https?:\/\//i.test(u.trim());
+const titleCase = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+class IptvManager {
+  constructor(ctx, dir) {
+    this.ctx = ctx;
+    this.dir = dir;
+    try { fs.mkdirSync(path.join(dir, 'playlists'), { recursive: true }); } catch (_) {}
+    this.index = null; // iptv-org index
+    this.indexUpdated = 0;
+    this.playlistCache = new Map(); // id -> {at, parsed}
+    this.guideCache = new Map(); // url -> {at, text}
+    this.byKey = new Map();
+    this.headerRules = [];
+    this.status = {};
+  }
+
+  settings() {
+    const s = this.ctx.store.get('iptv') || {};
+    return {
+      org: { enabled: true, countries: [], categories: [], languages: [], nsfw: false, epgUrl: '', ...(s.org || {}) },
+      playlists: s.playlists || [],
+    };
+  }
+  save(s) { this.ctx.store.set('iptv', s); }
+
+  /* ----- iptv-org ----- */
+  async loadIndex(force = false) {
+    const file = path.join(this.dir, 'iptv-org.json');
+    if (!this.index) {
+      try {
+        const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+        this.index = saved.index;
+        this.indexUpdated = saved.updated;
+      } catch (_) {}
+    }
+    if (this.index && !force && Date.now() - this.indexUpdated < ORG_TTL) return this.index;
+    try {
+      const data = await org.fetchApi();
+      this.index = org.buildIndex(data);
+      this.indexUpdated = Date.now();
+      try { fs.writeFileSync(file, JSON.stringify({ updated: this.indexUpdated, index: this.index })); } catch (_) {}
+    } catch (e) {
+      if (!this.index) throw e;
+      this.ctx.log(`iptv-org refresh failed, using saved list: ${e.message}`);
+      this.status.orgStale = e.message;
+    }
+    return this.index;
+  }
+
+  async orgOptions(force = false) {
+    const index = await this.loadIndex(force);
+    const s = this.settings().org;
+    return {
+      countries: index.countries, categories: index.categories, languages: index.languages,
+      filters: s, updated: this.indexUpdated, channelCount: index.entries.length, blockedCount: index.blockedCount,
+    };
+  }
+
+  setOrg(patch) {
+    const s = this.settings();
+    const clean = a => (Array.isArray(a) ? a.filter(x => typeof x === 'string').slice(0, 300) : undefined);
+    const next = { ...s.org };
+    if (patch.countries) next.countries = clean(patch.countries);
+    if (patch.categories) next.categories = clean(patch.categories);
+    if (patch.languages) next.languages = clean(patch.languages);
+    if (typeof patch.nsfw === 'boolean') next.nsfw = patch.nsfw;
+    if (typeof patch.enabled === 'boolean') next.enabled = patch.enabled;
+    if (typeof patch.epgUrl === 'string') {
+      if (patch.epgUrl && !isWeb(patch.epgUrl)) throw new Error('The guide address must start with http:// or https://');
+      next.epgUrl = patch.epgUrl.trim();
+    }
+    s.org = next;
+    this.save(s);
+    return next;
+  }
+
+  async orgChannels(force) {
+    const s = this.settings().org;
+    if (!s.enabled) return { channels: [], status: { id: 'org', name: 'iptv-org', ok: true, count: 0, off: true } };
+    // Nothing chosen yet: don't download iptv-org's lists at all.
+    if (!(s.countries.length || s.categories.length || s.languages.length)) {
+      return { channels: [], status: { id: 'org', name: 'iptv-org', ok: true, count: 0, needsFilter: true } };
+    }
+    const index = await this.loadIndex(force);
+    const { list, total, capped, needsFilter } = org.filterEntries(index, s);
+    const catName = new Map(index.categories.map(c => [c.id, c.name]));
+    const countryName = new Map(index.countries.map(c => [c.id, c.name]));
+    const channels = list.map(e => ({
+      key: `iptv:org:${e.id}`,
+      id: e.id,
+      source: 'iptv-org',
+      sourceName: 'iptv-org',
+      name: e.name,
+      category: catName.get(e.categories[0]) || (e.categories[0] ? titleCase(e.categories[0]) : 'Other'),
+      country: countryName.get(e.country) || e.country,
+      logo: e.logo,
+      tvgId: e.id,
+      streams: e.streams,
+      notes: [...new Set(e.streams[0] ? e.streams[0].labels : [])],
+      playable: true,
+      webUrl: e.website || 'https://iptv-org.github.io/',
+    }));
+    return {
+      channels,
+      epgUrl: s.epgUrl,
+      status: { id: 'org', name: 'iptv-org', ok: true, count: channels.length, total, capped, needsFilter, stale: this.status.orgStale || null },
+    };
+  }
+
+  /* ----- Playlists ----- */
+  async readPlaylist(pl, force) {
+    const hit = this.playlistCache.get(pl.id);
+    if (hit && !force && Date.now() - hit.at < PLAYLIST_TTL) return hit.parsed;
+    let text;
+    if (pl.url) {
+      const res = await request(pl.url, { headers: { Accept: '*/*' }, timeoutMs: 60000 });
+      text = await res.text();
+      try { fs.writeFileSync(path.join(this.dir, 'playlists', `${pl.id}.m3u`), text); } catch (_) {}
+    } else {
+      text = fs.readFileSync(path.join(this.dir, 'playlists', `${pl.id}.m3u`), 'utf8');
+    }
+    const parsed = parseM3U(text);
+    this.playlistCache.set(pl.id, { at: Date.now(), parsed });
+    return parsed;
+  }
+
+  // Add a playlist from a web address, or from a file's text.
+  async addPlaylist({ name, url, text, fileName, epgUrl }) {
+    const id = hash(`${url || fileName || ''}${Date.now()}`);
+    const pl = { id, name: '', url: null, fileName: null, epgUrl: '' };
+    if (epgUrl) {
+      if (!isWeb(epgUrl)) throw new Error('The guide address must start with http:// or https://');
+      pl.epgUrl = epgUrl.trim();
+    }
+    let parsed;
+    if (url) {
+      if (!isWeb(url)) throw new Error('The playlist address must start with http:// or https://');
+      pl.url = url.trim();
+      try { parsed = await this.readPlaylist(pl, true); } catch (e) { throw new Error(`Couldn't download the playlist: ${e.message}`); }
+    } else if (typeof text === 'string') {
+      parsed = parseM3U(text);
+      if (parsed.entries.length) fs.writeFileSync(path.join(this.dir, 'playlists', `${id}.m3u`), text);
+      pl.fileName = String(fileName || 'playlist.m3u');
+      this.playlistCache.set(id, { at: Date.now(), parsed });
+    } else throw new Error('Give a playlist address or choose a file.');
+    if (!parsed.entries.length) throw new Error('No channels were found in that playlist. Check that it is an M3U playlist.');
+    pl.name = String(name || '').trim() || (pl.url ? new URL(pl.url).hostname : pl.fileName.replace(/\.m3u8?$/i, ''));
+    const s = this.settings();
+    s.playlists.push(pl);
+    this.save(s);
+    return { playlist: pl, count: parsed.entries.length };
+  }
+
+  updatePlaylist(id, patch) {
+    const s = this.settings();
+    const pl = s.playlists.find(p => p.id === id);
+    if (!pl) throw new Error('Playlist not found');
+    if (typeof patch.name === 'string' && patch.name.trim()) pl.name = patch.name.trim().slice(0, 100);
+    if (typeof patch.epgUrl === 'string') {
+      if (patch.epgUrl && !isWeb(patch.epgUrl)) throw new Error('The guide address must start with http:// or https://');
+      pl.epgUrl = patch.epgUrl.trim();
+    }
+    if (typeof patch.enabled === 'boolean') pl.enabled = patch.enabled;
+    this.save(s);
+    return pl;
+  }
+
+  removePlaylist(id) {
+    const s = this.settings();
+    s.playlists = s.playlists.filter(p => p.id !== id);
+    this.save(s);
+    this.playlistCache.delete(id);
+    try { fs.unlinkSync(path.join(this.dir, 'playlists', `${id}.m3u`)); } catch (_) {}
+  }
+
+  async playlistChannels(pl, force) {
+    const parsed = await this.readPlaylist(pl, force);
+    const seen = new Set();
+    const channels = [];
+    for (const e of parsed.entries) {
+      const key = `iptv:pl:${pl.id}:${hash(e.url)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      channels.push({
+        key,
+        id: key,
+        source: `pl-${pl.id}`,
+        sourceName: pl.name,
+        name: e.name,
+        category: e.group || 'Other',
+        logo: isWeb(e.logo) ? e.logo : null,
+        tvgId: e.tvgId,
+        streams: [{ url: e.url, quality: '', labels: [], userAgent: e.userAgent, referrer: e.referrer }],
+        playable: true,
+        webUrl: null, // a playlist entry has no web page of its own
+      });
+    }
+    return { channels, epgUrl: pl.epgUrl || parsed.epgUrl || '' };
+  }
+
+  /* ----- Guides ----- */
+  async guideText(url, force) {
+    const hit = this.guideCache.get(url);
+    if (hit && !force && Date.now() - hit.at < GUIDE_TTL) return hit.text;
+    const res = await request(url, { headers: { Accept: '*/*' }, timeoutMs: 180000 });
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > MAX_GUIDE_BYTES) throw new Error('The guide file is too large');
+    const text = decodeGuide(buf);
+    this.guideCache.set(url, { at: Date.now(), text });
+    return text;
+  }
+
+  async addPrograms(channels, epgUrl, force) {
+    if (!epgUrl || !channels.length) return null;
+    const text = await this.guideText(epgUrl, force);
+    const wanted = new Set();
+    const names = new Map();
+    for (const c of channels) {
+      const id = c.tvgId || c.key;
+      wanted.add(id);
+      names.set(c.name.toLowerCase(), id);
+    }
+    const now = Date.now();
+    const progs = parseXmltv(text, { wanted, names, from: now - 3600 * 1000, to: now + (GUIDE_HOURS + 1) * 3600 * 1000 });
+    let n = 0;
+    for (const c of channels) {
+      const p = progs.get(c.tvgId || c.key);
+      if (p && p.length) { c.programs = p.slice(0, 40); n++; }
+    }
+    return n;
+  }
+
+  /* ----- Everything for the IPTV tab ----- */
+  async load(force = false) {
+    const s = this.settings();
+    const sources = [];
+    const all = [];
+    const withGuide = async (job, base) => {
+      let channels = [];
+      try {
+        const r = await job();
+        channels = r.channels;
+        const st = { ...base, ...(r.status || {}), ok: true, count: channels.length };
+        if (r.epgUrl && channels.length) {
+          try { st.guideCount = await this.addPrograms(channels, r.epgUrl, force); } catch (e) { st.guideError = e.message; }
+        }
+        sources.push(st);
+      } catch (e) {
+        sources.push({ ...base, ok: false, count: 0, error: e.message });
+      }
+      all.push(...channels);
+    };
+    await Promise.all([
+      withGuide(() => this.orgChannels(force), { id: 'org', name: 'iptv-org', kind: 'org', enabled: s.org.enabled }),
+      ...s.playlists.map(pl => (pl.enabled === false
+        ? Promise.resolve(sources.push({ id: pl.id, name: pl.name, kind: 'playlist', enabled: false, ok: true, count: 0, url: pl.url, fileName: pl.fileName, epgUrl: pl.epgUrl }))
+        : withGuide(() => this.playlistChannels(pl, force), { id: pl.id, name: pl.name, kind: 'playlist', enabled: true, url: pl.url, fileName: pl.fileName, epgUrl: pl.epgUrl }))),
+    ]);
+    this.byKey = new Map(all.map(c => [c.key, c]));
+    const order = ['org', ...s.playlists.map(p => p.id)];
+    sources.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    return { channels: all, sources };
+  }
+
+  // Stream number `alt` of a channel (channels can have several).
+  resolve(key, alt = 0) {
+    const c = this.byKey.get(key);
+    if (!c) return { type: 'web', reason: 'This channel is no longer in the list. Refresh the IPTV tab.' };
+    const s = c.streams[alt];
+    if (!s) return { type: 'web', url: c.webUrl, reason: 'None of the stream addresses for this channel worked.' };
+    let host = '';
+    try { host = new URL(s.url).hostname; } catch (_) { return { type: 'web', url: c.webUrl, reason: 'The stream address is not valid.' }; }
+    const headers = {};
+    if (s.userAgent) headers['User-Agent'] = s.userAgent;
+    if (s.referrer) { headers.Referer = s.referrer; try { headers.Origin = new URL(s.referrer).origin; } catch (_) {} }
+    this.headerRules = this.headerRules.filter(r => r.hostSuffix !== host);
+    if (Object.keys(headers).length) this.headerRules.push({ hostSuffix: host, headers });
+    const type = /\.(mp4|webm|ogv|mkv)(\?|$)/i.test(s.url) ? 'file' : 'hls';
+    return { type, url: s.url, alt, alts: c.streams.length };
+  }
+}
+
+module.exports = { IptvManager };

@@ -1,10 +1,11 @@
-const { app, BrowserWindow, ipcMain, shell, net, session } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, net, session, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const util = require('./sources/util');
 const { Registry } = require('./sources');
 const { VodRegistry } = require('./vod');
+const { IptvManager } = require('./iptv');
 
 function jsonFile(file) {
   return {
@@ -14,6 +15,7 @@ function jsonFile(file) {
 }
 
 let registry;
+let iptv;
 let win;
 
 function createStore(dir) {
@@ -34,7 +36,7 @@ function setupNetwork() {
     let host = '';
     try { host = new URL(details.url).hostname; } catch (_) {}
     const headers = details.requestHeaders;
-    for (const rule of registry.streamHeaderRules()) {
+    for (const rule of [...registry.streamHeaderRules(), ...(iptv ? iptv.headerRules : [])]) {
       if (host === rule.hostSuffix || host.endsWith('.' + rule.hostSuffix)) Object.assign(headers, rule.headers);
     }
     cb({ requestHeaders: headers });
@@ -164,6 +166,27 @@ app.whenReady().then(() => {
   ipcMain.handle('vod:episodes', (_e, item) => vod.episodes(item));
   ipcMain.handle('vod:resolve', (_e, item) => vod.resolve(item));
   ipcMain.handle('vod:channelItem', (_e, id, coll, index) => vod.channelItem(id, coll, index));
+
+  // IPTV tab: iptv-org channels and the user's own M3U playlists.
+  iptv = new IptvManager(ctx, path.join(dataDir, 'iptv'));
+  const wrap = fn => async (...a) => { try { return { ok: true, ...(await fn(...a)) }; } catch (e) { return { ok: false, error: e.message }; } };
+  ipcMain.handle('iptv:load', (_e, force) => iptv.load(!!force));
+  ipcMain.handle('iptv:orgOptions', wrap((_e, force) => iptv.orgOptions(!!force)));
+  ipcMain.handle('iptv:setOrg', wrap((_e, patch) => ({ filters: iptv.setOrg(patch || {}) })));
+  ipcMain.handle('iptv:addPlaylist', wrap((_e, opts) => iptv.addPlaylist({ name: opts.name, url: opts.url, epgUrl: opts.epgUrl })));
+  ipcMain.handle('iptv:addPlaylistFile', wrap(async (e, opts) => {
+    const pick = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+      title: 'Choose an M3U playlist', properties: ['openFile'],
+      filters: [{ name: 'Playlists', extensions: ['m3u', 'm3u8', 'txt'] }, { name: 'All files', extensions: ['*'] }],
+    });
+    if (pick.canceled || !pick.filePaths[0]) return { canceled: true };
+    const file = pick.filePaths[0];
+    if (fs.statSync(file).size > 50 * 1024 * 1024) throw new Error('That file is too large for a playlist.');
+    return iptv.addPlaylist({ name: opts.name, text: fs.readFileSync(file, 'utf8'), fileName: path.basename(file), epgUrl: opts.epgUrl });
+  }));
+  ipcMain.handle('iptv:updatePlaylist', wrap((_e, id, patch) => ({ playlist: iptv.updatePlaylist(id, patch || {}) })));
+  ipcMain.handle('iptv:removePlaylist', wrap((_e, id) => { iptv.removePlaylist(id); return {}; }));
+  ipcMain.handle('iptv:resolve', (_e, key, alt) => iptv.resolve(key, Number(alt) || 0));
 
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
