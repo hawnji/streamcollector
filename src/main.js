@@ -170,7 +170,7 @@ app.whenReady().then(() => {
   ipcMain.handle('vod:channelItem', (_e, id, coll, index) => vod.channelItem(id, coll, index));
 
   // IPTV tab: iptv-org channels and the user's own M3U playlists.
-  iptv = new IptvManager(ctx, path.join(dataDir, 'iptv'));
+  iptv = new IptvManager({ ...ctx, notify: (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); } }, path.join(dataDir, 'iptv'));
   const wrap = fn => async (...a) => { try { return { ok: true, ...(await fn(...a)) }; } catch (e) { return { ok: false, error: e.message }; } };
   ipcMain.handle('iptv:load', (_e, force) => iptv.load(!!force));
   ipcMain.handle('iptv:orgOptions', wrap((_e, force) => iptv.orgOptions(!!force)));
@@ -188,6 +188,10 @@ app.whenReady().then(() => {
   }));
   ipcMain.handle('iptv:updatePlaylist', wrap((_e, id, patch) => ({ playlist: iptv.updatePlaylist(id, patch || {}) })));
   ipcMain.handle('iptv:removePlaylist', wrap((_e, id) => { iptv.removePlaylist(id); return {}; }));
+  ipcMain.handle('iptv:playlistGroups', wrap((_e, id) => iptv.playlistGroups(id)));
+  ipcMain.handle('iptv:setHealth', wrap((_e, patch) => ({ health: iptv.setHealth(patch || {}) })));
+  ipcMain.handle('iptv:checkHealth', wrap(async (_e, force) => { iptv.checkHealth({ force: !!force }); return { started: true }; }));
+  ipcMain.handle('iptv:report', (_e, key, alt, ok, error) => iptv.report(key, Number(alt) || 0, !!ok, error));
   ipcMain.handle('iptv:resolve', (_e, key, alt) => iptv.resolve(key, Number(alt) || 0));
 
   setupUpdates(() => win, (...a) => console.log('[update]', ...a));

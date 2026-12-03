@@ -139,7 +139,7 @@ util.setFetch(async url => {
 
 (async () => {
   const mem = {};
-  const ctx = { log: () => {}, store: { get: k => mem[k], set: (k, v) => { mem[k] = v; } } };
+  const ctx = { noHealthTimer: true, log: () => {}, store: { get: k => mem[k], set: (k, v) => { mem[k] = v; } } };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-iptv-'));
   const m = new IptvManager(ctx, dir);
   let r = await m.load();
@@ -191,18 +191,24 @@ util.setFetch(async url => {
   const offList = await m.load();
   assert.deepEqual(offList.sources.find(s => s.id === 'freetv'), { ...offList.sources.find(s => s.id === 'freetv'), enabled: false, name: 'Free-TV', count: 0 });
   m.updatePlaylist('freetv', { enabled: true });
-  const plNews = r.channels.find(c => c.sourceName === 'lists.example' && c.name === 'News One');
+  // News One is in iptv-org and in the playlist (same guide ID): one card, all addresses.
+  const plNews = r.channels.find(c => c.name === 'News One');
+  assert.deepEqual(plNews.sources, ['iptv-org', 'lists.example'], 'duplicates merged');
+  assert.equal(r.channels.filter(c => c.name === 'News One').length, 1);
+  assert.equal(plNews.streams.length, 4);
+  assert.ok(plNews.aliases.some(k => k.startsWith('iptv:pl:')) && plNews.aliases.includes('iptv:org:News1.us'));
   assert.equal(plNews.programs[0].title, 'Morning & News', 'guide from the playlist header');
   assert.equal(r.sources.find(s => s.name === 'lists.example').guideCount, 2, 'News One by id, Movies by name');
   assert.equal(r.channels.find(c => c.name === 'Cartoons').category, 'Kids');
 
   const orgNews = r.channels.find(c => c.key === 'iptv:org:News1.us');
   const res0 = m.resolve(orgNews.key, 0);
-  assert.deepEqual([res0.type, res0.url, res0.alts], ['hls', 'https://cdn/n1-1080.m3u8', 3]);
+  assert.deepEqual([res0.type, res0.url, res0.alts], ['hls', 'https://cdn/n1-1080.m3u8', 4]);
   assert.deepEqual(m.headerRules, [{ hostSuffix: 'cdn', headers: { 'User-Agent': 'UA/1', Referer: 'https://news.example/', Origin: 'https://news.example' } }]);
   m.resolve(orgNews.key, 1);
   assert.equal(m.headerRules.length, 0, 'headers only for the stream that needs them');
-  assert.equal(m.resolve(orgNews.key, 3).type, 'web', 'out of alternatives');
+  assert.equal(m.resolve(orgNews.key, 3).url, 'https://cdn/n1.m3u8', "the playlist's address comes after iptv-org's");
+  assert.equal(m.resolve(orgNews.key, 4).type, 'web', 'out of alternatives');
   assert.equal(m.resolve(r.channels.find(c => c.name === 'Movies').key).type, 'file');
 
   // Playlist from a file survives a restart; removing deletes it.

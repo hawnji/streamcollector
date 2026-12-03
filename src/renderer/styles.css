@@ -288,3 +288,16 @@ button.g-name:hover { background: var(--panel-2); }
 .update-btn { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; background: var(--panel-2); color: var(--text); white-space: nowrap; }
 .update-btn.ready { background: #23472f; color: #9df0c3; border-color: #2f6b43; }
 .update-btn:disabled { opacity: .8; cursor: default; }
+
+/* IPTV stream health */
+.iptv-health { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.iptv-health .check { align-items: center; }
+.iptv-health .check input { margin-top: 0; }
+.health-dot { position: absolute; right: 8px; bottom: 8px; width: 10px; height: 10px; border-radius: 50%; background: #8a8f98; box-shadow: 0 0 0 2px rgba(0, 0, 0, .55); }
+.health-dot.ok { background: #3fb950; }
+.health-dot.failing { background: #d29922; }
+.health-dot.dead { background: #f85149; }
+.card.dead { opacity: .55; }
+.card.dead:hover { opacity: 1; }
+.ghost.danger { color: #f85149; }
+.catalog.list .health-dot { position: static; flex: none; margin-left: 4px; }

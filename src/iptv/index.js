@@ -9,6 +9,7 @@ const org = require('./iptvorg');
 const { parseM3U } = require('./m3u');
 const { parseXmltv, decodeGuide } = require('./xmltv');
 const { BUILTIN } = require('./builtin');
+const { HealthStore } = require('./health');
 const builtinOf = pl => (pl && pl.builtin ? BUILTIN.find(b => b.builtin === pl.builtin) : null);
 
 const ORG_TTL = 24 * 3600 * 1000; // iptv-org updates its lists daily
@@ -48,6 +49,20 @@ function friendly(e) {
   return e;
 }
 
+// The same channel listed by several sources: matched by its guide ID when
+// it has one, otherwise by its name within the same country or group.
+function channelIdentity(c) {
+  const id = String(c.tvgId || '').trim().toLowerCase().replace(/@.*$/, '');
+  if (id) return `id:${id}`;
+  const name = String(c.name).toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/[\u24b6-\u24e9]/g, ' ') // Ⓖ Ⓢ Ⓨ marks
+    .replace(/\b(hd|sd|fhd|uhd|4k|1080p|720p|576[ip]|480p)\b/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+  const where = String(c.country || c.category || '').toLowerCase().replace(/^[^\p{L}]+/u, '');
+  return `n:${name}|${where}`;
+}
+
 const hash = s => crypto.createHash('sha1').update(s).digest('hex').slice(0, 12);
 const isWeb = u => typeof u === 'string' && /^https?:\/\//i.test(u.trim());
 const titleCase = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -64,6 +79,9 @@ class IptvManager {
     this.byKey = new Map();
     this.headerRules = [];
     this.status = {};
+    this.health = new HealthStore(path.join(dir, 'health.json'), { log: m => ctx.log(m) });
+    this.allChannels = []; // everything listed, dead channels included
+    this.healthTimer = null;
   }
 
   settings() {
@@ -71,10 +89,11 @@ class IptvManager {
     return {
       org: { enabled: true, countries: [], categories: [], languages: [], nsfw: false, epgUrl: '', ...(s.org || {}) },
       // Built-in playlists first (on unless turned off), then the user's own.
+      health: { auto: true, showDead: false, merge: true, ...(s.health || {}) },
       playlists: [
         ...BUILTIN.map(b => {
           const saved = (s.playlists || []).find(p => p.builtin === b.builtin) || {};
-          return { id: b.id, builtin: b.builtin, name: b.name, url: b.url, about: b.about, fileName: null, epgUrl: '', enabled: saved.enabled !== false };
+          return { id: b.id, builtin: b.builtin, name: b.name, url: b.url, about: b.about, fileName: null, epgUrl: '', enabled: saved.enabled !== false, groups: saved.groups || [] };
         }),
         ...(s.playlists || []).filter(p => !p.builtin),
       ],
@@ -238,6 +257,7 @@ class IptvManager {
     const s = this.settings();
     const pl = s.playlists.find(p => p.id === id);
     if (!pl) throw new Error('Playlist not found');
+    if (Array.isArray(patch.groups)) pl.groups = patch.groups.filter(g => typeof g === 'string').slice(0, 500);
     if (pl.builtin) {
       if (typeof patch.enabled === 'boolean') pl.enabled = patch.enabled;
       this.save(s);
@@ -249,8 +269,29 @@ class IptvManager {
       pl.epgUrl = patch.epgUrl.trim();
     }
     if (typeof patch.enabled === 'boolean') pl.enabled = patch.enabled;
+    if (typeof patch.url === 'string' && pl.url && directUrl(patch.url) !== pl.url) {
+      if (!isWeb(patch.url)) throw new Error('The playlist address must start with http:// or https://');
+      pl.url = directUrl(patch.url);
+      this.playlistCache.delete(pl.id);
+      try { fs.unlinkSync(path.join(this.dir, 'playlists', `${pl.id}.m3u`)); } catch (_) {}
+    }
     this.save(s);
     return pl;
+  }
+
+  // The groups (group-title) in a playlist, for its ⚙ settings.
+  async playlistGroups(id) {
+    const pl = this.settings().playlists.find(p => p.id === id);
+    if (!pl) throw new Error('Playlist not found');
+    const parsed = await this.readPlaylist(pl, false);
+    const b = builtinOf(pl);
+    const counts = new Map();
+    for (const e of parsed.entries) {
+      if (b && !b.keep(e)) continue;
+      const g = e.group || 'Other';
+      counts.set(g, (counts.get(g) || 0) + 1);
+    }
+    return { playlist: pl, groups: [...counts].map(([name, count]) => ({ name, count })).sort((a, c) => a.name.localeCompare(c.name)) };
   }
 
   removePlaylist(id) {
@@ -265,11 +306,12 @@ class IptvManager {
   async playlistChannels(pl, force) {
     const parsed = await this.readPlaylist(pl, force);
     const b = builtinOf(pl);
+    const only = new Set(pl.groups || []); // groups picked with ⚙ (none = all)
     const seen = new Set();
     const channels = [];
     for (const e of parsed.entries) {
       const key = `iptv:pl:${pl.id}:${hash(e.url)}`;
-      if (seen.has(key) || (b && !b.keep(e))) continue;
+      if (seen.has(key) || (b && !b.keep(e)) || (only.size && !only.has(e.group || 'Other'))) continue;
       seen.add(key);
       channels.push({
         key,
@@ -333,6 +375,7 @@ class IptvManager {
         const r = await job();
         channels = r.channels;
         const st = { ...base, ...(r.status || {}), ok: true, count: channels.length };
+        if (base.kind === 'playlist') st.groupsPicked = ((s.playlists.find(p => p.id === base.id) || {}).groups || []).length;
         if (r.epgUrl && channels.length) {
           try { st.guideCount = await this.addPrograms(channels, r.epgUrl, force); } catch (e) { st.guideError = e.message; }
         }
@@ -348,10 +391,124 @@ class IptvManager {
         ? Promise.resolve(sources.push({ id: pl.id, name: pl.name, kind: 'playlist', builtin: pl.builtin || null, about: pl.about || null, enabled: false, ok: true, count: 0, url: pl.url, fileName: pl.fileName, epgUrl: pl.epgUrl }))
         : withGuide(() => this.playlistChannels(pl, force), { id: pl.id, name: pl.name, kind: 'playlist', builtin: pl.builtin || null, about: pl.about || null, enabled: true, url: pl.url, fileName: pl.fileName, epgUrl: pl.epgUrl }))),
     ]);
-    this.byKey = new Map(all.map(c => [c.key, c]));
     const order = ['org', ...s.playlists.map(p => p.id)];
     sources.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-    return { channels: all, sources };
+    all.sort((a, b) => order.indexOf(a.source === 'iptv-org' ? 'org' : a.source.slice(3)) - order.indexOf(b.source === 'iptv-org' ? 'org' : b.source.slice(3)));
+    this.allChannels = all;
+    this.health.touch(all.flatMap(c => c.streams.map(x => x.url)));
+    const shown = this.applyHealth(all, s.health);
+    for (const src of sources) src.deadCount = shown.dead.filter(c => c.sources.includes(src.name)).length;
+    this.scheduleHealth();
+    return { channels: shown.channels, sources, health: this.healthSummary(shown) };
+  }
+
+  /* ----- Stream health ----- */
+  // Merge the same channel from several sources (one card, all its stream
+  // addresses), put the healthiest address first, and hide dead channels
+  // unless they're asked for.
+  applyHealth(all, opts = this.settings().health) {
+    const groups = new Map();
+    const list = [];
+    for (const c of all) {
+      const id = opts.merge ? channelIdentity(c) : c.key;
+      const g = groups.get(id);
+      if (g) g.push(c); else { groups.set(id, [c]); list.push(id); }
+    }
+    const byKey = new Map();
+    const channels = [];
+    const dead = [];
+    let working = 0;
+    let failing = 0;
+    let unknown = 0;
+    for (const id of list) {
+      const g = groups.get(id);
+      const streams = [];
+      const seen = new Set();
+      for (const c of g) for (const st of c.streams) {
+        if (seen.has(st.url)) continue;
+        seen.add(st.url);
+        streams.push({ ...st, from: c.sourceName });
+      }
+      // Healthiest first; keep each source's own order among equals.
+      const scored = streams.map((st, i) => ({ st, i, score: this.health.score(st.url) }));
+      scored.sort((a, b) => b.score - a.score || a.i - b.i);
+      const best = scored[0].st;
+      // Name, key and logo stay those of the first source listing it, so the
+      // card (and favorites or Multiview tiles) doesn't change between checks.
+      const owner = g[0];
+      const statuses = scored.map(x => this.health.status(x.st.url));
+      const info = this.health.info(best.url);
+      const merged = {
+        ...owner,
+        logo: owner.logo || (g.find(c => c.logo) || {}).logo || null,
+        programs: owner.programs || (g.find(c => c.programs) || {}).programs,
+        country: owner.country || (g.find(c => c.country) || {}).country,
+        streams: scored.map(x => x.st),
+        aliases: g.map(c => c.key),
+        sources: [...new Set(g.map(c => c.sourceName))],
+        health: {
+          ...info,
+          working: statuses.filter(x => x === 'ok').length,
+          dead: statuses.filter(x => x === 'dead').length,
+          total: statuses.length,
+          from: best.from,
+        },
+      };
+      merged.health.status = statuses.every(x => x === 'dead') ? 'dead' : info.status;
+      if (merged.health.status === 'ok') working++;
+      else if (merged.health.status === 'failing') failing++;
+      else if (merged.health.status === 'unknown') unknown++;
+      if (merged.health.status === 'dead') dead.push(merged);
+      if (merged.health.status !== 'dead' || opts.showDead) channels.push(merged);
+      for (const k of merged.aliases) byKey.set(k, merged);
+    }
+    this.byKey = byKey;
+    return { channels, dead, working, failing, unknown, merged: all.length - list.length };
+  }
+
+  healthSummary(shown) {
+    const s = this.settings().health;
+    return {
+      ...s,
+      working: shown.working, failing: shown.failing, unknown: shown.unknown, dead: shown.dead.length,
+      merged: shown.merged, progress: this.health.progress,
+    };
+  }
+
+  setHealth(patch) {
+    const s = this.settings();
+    const h = { ...s.health };
+    for (const k of ['auto', 'showDead', 'merge']) if (typeof patch[k] === 'boolean') h[k] = patch[k];
+    s.health = h;
+    this.save(s);
+    this.scheduleHealth();
+    return h;
+  }
+
+  // Check due streams now (or every listed stream with force).
+  async checkHealth({ force = false } = {}) {
+    const streams = this.allChannels.flatMap(c => c.streams);
+    return this.health.run(streams, { force, onProgress: p => this.ctx.notify && this.ctx.notify('iptv:health', p) });
+  }
+
+  // Playback in a tile counts as a check too.
+  report(key, alt, ok, error) {
+    const c = this.byKey.get(key);
+    const st = c && c.streams[alt || 0];
+    if (!st) return null;
+    return this.health.record(st.url, { ok: !!ok, error: error ? String(error).slice(0, 200) : 'did not play here' }, 'play');
+  }
+
+  // Automatic checks: 2 minutes after the list loads, then every 30 minutes.
+  scheduleHealth() {
+    const auto = this.settings().health.auto;
+    if (!auto) { clearTimeout(this.healthTimer); this.healthTimer = null; this.health.stop(); return; }
+    if (this.healthTimer || this.ctx.noHealthTimer) return;
+    const tick = async () => {
+      try { if (this.allChannels.length) await this.checkHealth(); } catch (e) { this.ctx.log(`health check failed: ${e.message}`); }
+      this.healthTimer = setTimeout(tick, 30 * 60 * 1000);
+    };
+    this.healthTimer = setTimeout(tick, 2 * 60 * 1000);
   }
 
   // Stream number `alt` of a channel (channels can have several).

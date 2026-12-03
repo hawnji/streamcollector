@@ -408,6 +408,7 @@ async function startPlayback(w) {
     overlay(w, null);
     w.ready = true;
     w.rescanned = false;
+    if (isIptvKey(w.key)) api.iptvReport(w.key, w.alt || 0, true);
     // If the tile that has the sound failed, give the sound to this one.
     const heard = state.watching.filter(x => !x.muted);
     if (!heard.length || heard.every(x => !x.ready && !x.hls && !x.webview)) setAudio(w.key);
@@ -508,6 +509,7 @@ function advanceChannel(w) {
 async function tryRescan(w, why) {
   if (isVodKey(w.key)) return showFallback(w, why);
   if (isIptvKey(w.key)) {
+    api.iptvReport(w.key, w.alt || 0, false, why);
     // IPTV channels often have several addresses: try the next one.
     if ((w.alt || 0) + 1 < (w.alts || 0)) {
       w.alt = (w.alt || 0) + 1;
@@ -1253,10 +1255,13 @@ async function loadIptv(force) {
   $('#iptvStatus').textContent = force ? 'Downloading lists and guides again…' : 'Loading IPTV channels…';
   $('#iptvRefresh').disabled = true;
   try {
-    const { channels, sources } = await api.iptvLoad(force);
+    const { channels, sources, health } = await api.iptvLoad(force);
     iptv.channels = channels.sort((a, b) => a.sourceName.localeCompare(b.sourceName) || a.name.localeCompare(b.name));
-    iptv.byKey = new Map(channels.map(c => [c.key, c]));
+    // A merged channel answers to the keys of all the sources it came from.
+    iptv.byKey = new Map(channels.flatMap(c => (c.aliases || [c.key]).map(k => [k, c])));
     iptv.sources = sources;
+    iptv.health = health || null;
+    renderHealth();
     iptv.loaded = true;
     if (iptv.group && !channels.some(c => c.category === iptv.group)) iptv.group = null;
     renderIptvSources();
@@ -1285,14 +1290,7 @@ function renderIptvSources() {
     const row = el('li', {}, box, el('span', { class: `dot ${dot}` }), el('span', { class: 'name', title: s.about || s.url || s.fileName || '' }, s.name),
       el('span', { class: 'meta' }, s.enabled ? String(s.count || 0) : 'off'));
     if (s.kind === 'org') row.append(el('button', { class: 'icon-btn', title: 'Choose countries, categories and languages', onclick: openOrgDialog }, '⚙'));
-    else if (!s.builtin) {
-      row.append(el('button', { class: 'icon-btn', title: 'Edit name and guide', onclick: () => openPlaylistDialog(s) }, '✎'));
-      row.append(el('button', { class: 'icon-btn', title: 'Remove this playlist', onclick: async () => {
-        await api.iptvRemovePlaylist(s.id);
-        toast(`Removed ${s.name}`);
-        loadIptv(false);
-      } }, '✕'));
-    }
+    else row.append(el('button', { class: 'icon-btn', title: s.builtin ? 'Choose groups' : 'Settings: name, address, guide, groups, remove', onclick: () => openPlaylistDialog(s) }, '⚙'));
     const notes = [];
     let bad = false;
     if (!s.ok) { notes.push(s.error); bad = true; }
@@ -1300,6 +1298,8 @@ function renderIptvSources() {
       if (s.needsFilter) notes.push('Pick channels with ⚙ to load some.');
       else if (s.capped) notes.push(`Showing the first ${s.count} of ${s.total}. Narrow your choices to see the rest.`);
     }
+    if (s.kind === 'playlist' && s.enabled && s.ok && s.groupsPicked) notes.push(`${s.groupsPicked} group${s.groupsPicked === 1 ? '' : 's'} picked with ⚙.`);
+    if (s.enabled && s.deadCount) notes.push(`${s.deadCount} dead channel${s.deadCount === 1 ? '' : 's'} ${iptv.health && iptv.health.showDead ? 'shown' : 'hidden'}.`);
     if (s.enabled && s.ok && s.stale) notes.push(`Couldn't update, using the saved list (${s.stale}).`);
     if (s.guideError) { notes.push(`Guide: ${s.guideError}`); bad = true; } else if (s.guideCount != null && s.enabled) notes.push(`Guide for ${s.guideCount} channel${s.guideCount === 1 ? '' : 's'}`);
     if (notes.length) row.append(el('span', { class: `sub ${bad ? 'bad' : ''}` }, notes.join(' ')));
@@ -1351,10 +1351,28 @@ function renderIptv() {
   step();
 }
 
+const HEALTH_LABEL = { ok: 'Working', failing: 'Having trouble', dead: 'Dead', unknown: 'Not checked yet' };
+function ago(t) {
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+}
+function healthText(h) {
+  const parts = [HEALTH_LABEL[h.status] || h.status];
+  if (h.checkedAt) parts.push(`checked ${ago(h.checkedAt)}`);
+  if (h.error && h.status !== 'ok') parts.push(h.error);
+  if (h.status !== 'ok' && h.okAt) parts.push(`last worked ${ago(h.okAt)}`);
+  if (h.total > 1) parts.push(`${h.working} of ${h.total} addresses working${h.from ? `, best from ${h.from}` : ''}`);
+  return parts.join(' · ');
+}
 function iptvCard(c) {
   const card = channelCard(c);
   const extra = [c.country, ...(c.notes || [])].filter(Boolean).join(' · ');
   if (extra) card.querySelector('.sub').textContent = `${c.category} · ${extra}`;
+  if (c.health) {
+    card.querySelector('.art').append(el('span', { class: `health-dot ${c.health.status}`, title: healthText(c.health) }));
+    if (c.health.status === 'dead') card.classList.add('dead');
+  }
+  if (c.sources && c.sources.length > 1) card.querySelector('.srcline').textContent = c.sources.join(' + ');
   if (!c.webUrl) card.querySelector('.actions .secondary')?.remove();
   return card;
 }
@@ -1433,18 +1451,64 @@ $('#iptvChooseFirst').addEventListener('click', openOrgDialog);
 
 // Add or edit a playlist.
 let plEditing = null;
-function openPlaylistDialog(existing = null) {
+const plGroups = { list: [], picked: new Set() };
+function renderPlGroups() {
+  const q = $('#plGroupsFilter').value.trim().toLowerCase();
+  const items = plGroups.list.filter(g => !q || g.name.toLowerCase().includes(q))
+    .sort((a, b) => plGroups.picked.has(b.name) - plGroups.picked.has(a.name));
+  $('#plGroups').replaceChildren(...items.map(g => el('label', { class: plGroups.picked.has(g.name) ? 'picked' : '' },
+    el('input', { type: 'checkbox', checked: plGroups.picked.has(g.name), onchange: e => {
+      if (e.target.checked) plGroups.picked.add(g.name); else plGroups.picked.delete(g.name);
+      e.target.parentElement.classList.toggle('picked', e.target.checked);
+      $('#plGroupsN').textContent = plGroups.picked.size ? `${plGroups.picked.size} chosen` : 'all shown';
+    } }),
+    el('span', { title: g.name }, g.name), el('small', {}, String(g.count)))));
+  $('#plGroupsN').textContent = plGroups.picked.size ? `${plGroups.picked.size} chosen` : 'all shown';
+}
+$('#plGroupsFilter').addEventListener('input', renderPlGroups);
+
+async function openPlaylistDialog(existing = null) {
   plEditing = existing;
-  $('#plTitle').textContent = existing ? `Edit ${existing.name}` : 'Add a playlist';
+  const builtin = !!(existing && existing.builtin);
+  $('#plTitle').textContent = existing ? `${existing.name} settings` : 'Add a playlist';
   $('#plSourceFields').style.display = existing ? 'none' : '';
+  $('#plNameField').style.display = builtin ? 'none' : '';
+  $('#plEpgField').style.display = builtin ? 'none' : '';
+  $('#plEditUrlField').style.display = existing && !builtin && existing.url ? '' : 'none';
+  $('#plEditUrl').value = existing && existing.url ? existing.url : '';
+  $('#plAbout').style.display = builtin && existing.about ? '' : 'none';
+  $('#plAbout').textContent = builtin ? existing.about || '' : '';
+  $('#plRemove').style.display = existing && !builtin ? '' : 'none';
   $('#plSave').textContent = existing ? 'Save' : 'Add';
   $('#plName').value = existing ? existing.name : '';
   $('#plUrl').value = '';
   $('#plEpg').value = existing ? existing.epgUrl || '' : '';
   $('#plMsg').className = 'progress';
   $('#plMsg').textContent = '';
+  $('#plGroupsBox').style.display = existing ? '' : 'none';
+  $('#plGroupsFilter').value = '';
+  plGroups.list = [];
+  plGroups.picked = new Set();
+  $('#plGroups').replaceChildren();
   $('#plDialog').showModal();
+  if (existing) {
+    $('#plGroupsN').textContent = 'loading…';
+    const res = await api.iptvPlaylistGroups(existing.id);
+    if (plEditing !== existing) return;
+    if (!res.ok) { $('#plGroupsN').textContent = res.error; return; }
+    plGroups.list = res.groups;
+    plGroups.picked = new Set((res.playlist.groups || []).filter(g => res.groups.some(x => x.name === g)));
+    renderPlGroups();
+  }
 }
+$('#plRemove').addEventListener('click', async () => {
+  if (!plEditing) return;
+  const res = await api.iptvRemovePlaylist(plEditing.id);
+  if (res && res.ok === false) { $('#plMsg').className = 'progress bad'; $('#plMsg').textContent = res.error; return; }
+  toast(`Removed ${plEditing.name}`);
+  $('#plDialog').close();
+  loadIptv(false);
+});
 $('#iptvAddPlaylist').addEventListener('click', () => openPlaylistDialog());
 $('#plCancel').addEventListener('click', () => $('#plDialog').close());
 async function finishPlaylist(res) {
@@ -1457,7 +1521,11 @@ async function finishPlaylist(res) {
 $('#plForm').addEventListener('submit', async e => {
   e.preventDefault();
   const name = $('#plName').value.trim(), epgUrl = $('#plEpg').value.trim();
-  if (plEditing) return finishPlaylist(await api.iptvUpdatePlaylist(plEditing.id, { name, epgUrl }));
+  if (plEditing) {
+    const patch = { groups: [...plGroups.picked] };
+    if (!plEditing.builtin) Object.assign(patch, { name, epgUrl, url: plEditing.url ? $('#plEditUrl').value.trim() : undefined });
+    return finishPlaylist(await api.iptvUpdatePlaylist(plEditing.id, patch));
+  }
   const url = $('#plUrl').value.trim();
   if (!url) { $('#plMsg').className = 'progress bad'; $('#plMsg').textContent = 'Paste a playlist address, or choose a file.'; return; }
   $('#plMsg').className = 'progress';
@@ -1468,6 +1536,37 @@ $('#plFile').addEventListener('click', async () => {
   $('#plMsg').className = 'progress';
   $('#plMsg').textContent = 'Choose a file…';
   finishPlaylist(await api.iptvAddPlaylistFile({ name: $('#plName').value.trim(), epgUrl: $('#plEpg').value.trim() }));
+});
+
+// Stream health panel.
+function renderHealth(progress) {
+  const h = iptv.health;
+  if (!h) return;
+  $('#healthAuto').checked = h.auto;
+  $('#healthShowDead').checked = h.showDead;
+  $('#healthMerge').checked = h.merge;
+  const bits = [`${h.working} working`, `${h.failing} having trouble`, `${h.dead} dead`];
+  if (h.unknown) bits.push(`${h.unknown} not checked yet`);
+  $('#healthSummary').textContent = bits.join(' · ') + (h.merged ? `. ${h.merged} duplicate${h.merged === 1 ? '' : 's'} merged.` : '.');
+  const p = progress || h.progress;
+  $('#healthProgress').textContent = p && p.running
+    ? `Checking streams: ${p.done} of ${p.total}…`
+    : p && p.lastRun ? `Last check ${ago(p.lastRun)}${p.total ? ` (${p.ok || 0} worked, ${p.failed || 0} failed)` : ''}.` : '';
+  $('#healthCheck').disabled = !!(p && p.running);
+}
+api.onIptvHealth(p => {
+  if (iptv.health) iptv.health.progress = p;
+  renderHealth(p);
+  if (!p.running && p.total) loadIptv(false); // show the new results
+});
+const setHealth = async patch => { await api.iptvSetHealth(patch); loadIptv(false); };
+$('#healthAuto').addEventListener('change', e => setHealth({ auto: e.target.checked }));
+$('#healthShowDead').addEventListener('change', e => setHealth({ showDead: e.target.checked }));
+$('#healthMerge').addEventListener('change', e => setHealth({ merge: e.target.checked }));
+$('#healthCheck').addEventListener('click', async () => {
+  $('#healthCheck').disabled = true;
+  $('#healthProgress').textContent = 'Starting…';
+  await api.iptvCheckHealth(false);
 });
 
 /* ---------- Updates ----------

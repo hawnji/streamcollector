@@ -102,6 +102,15 @@
         <ul id="iptvSources" class="source-list iptv-sources"></ul>
         <button id="iptvAddPlaylist" class="ghost small full">＋ Add a playlist</button>
         <p class="muted small iptv-note">Only add playlists you're allowed to use. Channels removed from iptv-org for copyright are never shown.</p>
+        <h3>Stream health</h3>
+        <div class="iptv-health">
+          <div id="healthSummary" class="muted small">Not checked yet.</div>
+          <div id="healthProgress" class="muted small"></div>
+          <label class="check small"><input type="checkbox" id="healthAuto"> Check streams automatically</label>
+          <label class="check small"><input type="checkbox" id="healthShowDead"> Show dead channels</label>
+          <label class="check small"><input type="checkbox" id="healthMerge"> Merge the same channel from several sources</label>
+          <button id="healthCheck" class="ghost small full" title="Check the streams that are due now">Check streams now</button>
+        </div>
         <h3>Groups</h3>
         <ul id="iptvGroups" class="filter-list categories"></ul>
       </aside>
@@ -195,7 +204,8 @@
     <form id="plForm" method="dialog">
       <h2 id="plTitle">Add a playlist</h2>
       <p class="muted small">Add an M3U or M3U8 playlist you're allowed to use, from a web address or a file on your PC.</p>
-      <label class="field">Name (optional)
+      <p id="plAbout" class="muted small" style="display:none"></p>
+      <label class="field" id="plNameField">Name (optional)
         <input id="plName" type="text" placeholder="My playlist" autocomplete="off">
       </label>
       <div id="plSourceFields">
@@ -204,11 +214,21 @@
         </label>
         <p class="muted small">or <button type="button" id="plFile" class="link">choose a playlist file…</button></p>
       </div>
-      <label class="field">Guide (XMLTV) address, optional
+      <label class="field" id="plEditUrlField" style="display:none">Playlist web address
+        <input id="plEditUrl" type="text" autocomplete="off">
+      </label>
+      <label class="field" id="plEpgField">Guide (XMLTV) address, optional
         <input id="plEpg" type="text" placeholder="Uses the playlist's own guide if it has one" autocomplete="off">
       </label>
+      <div id="plGroupsBox" style="display:none">
+        <div class="org-head"><b>Groups to show</b> <small id="plGroupsN" class="muted"></small></div>
+        <p class="muted small">Tick the groups (countries, cities or categories, as the playlist names them) you want. With none ticked, all are shown.</p>
+        <input type="search" id="plGroupsFilter" class="org-filter-pl" placeholder="Filter groups…" autocomplete="off">
+        <div id="plGroups" class="org-list"></div>
+      </div>
       <div id="plMsg" class="progress"></div>
       <div class="dialog-actions">
+        <button type="button" id="plRemove" class="ghost danger" style="display:none;margin-right:auto">Remove playlist</button>
         <button type="button" id="plCancel" class="ghost">Cancel</button>
         <button type="submit" id="plSave" class="btn">Add</button>
       </div>
