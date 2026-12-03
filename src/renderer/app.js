@@ -1400,6 +1400,35 @@ $('#plFile').addEventListener('click', async () => {
   finishPlaylist(await api.iptvAddPlaylistFile({ name: $('#plName').value.trim(), epgUrl: $('#plEpg').value.trim() }));
 });
 
+/* ---------- Updates ----------
+   Follows published releases. The installed app downloads a new version in
+   the background, then this button restarts into it. The portable app links
+   to the release page instead. */
+function renderUpdate(st) {
+  const b = $('#updateBtn');
+  if (!st) return;
+  let text = '', title = '', show = true, busy = false;
+  if (st.state === 'available') { text = `⬆ Update to ${st.version}`; title = 'A new version is out. Opens the download page (the portable app can\'t update itself).'; }
+  else if (st.state === 'downloading') { text = `⬇ Downloading update${st.percent ? ` ${st.percent}%` : '…'}`; title = `Version ${st.version || ''} is downloading in the background.`; busy = true; }
+  else if (st.state === 'ready') { text = `⟳ Restart to update to ${st.version}`; title = 'The new version is downloaded. Restart now to install it (or it installs when you close the app).'; }
+  else show = false;
+  b.style.display = show ? '' : 'none';
+  b.textContent = text;
+  b.title = title;
+  b.disabled = busy;
+  b.classList.toggle('ready', st.state === 'ready' || st.state === 'available');
+}
+$('#updateBtn').addEventListener('click', async () => {
+  const st = await api.updateStatus();
+  if (st.state === 'ready') { toast('Restarting to install the update…'); api.installUpdate(); }
+  else if (st.state === 'available') api.installUpdate();
+});
+api.onUpdateStatus(st => {
+  renderUpdate(st);
+  if (st.state === 'ready') toast(`Version ${st.version} is ready. Press "Restart to update" at the top.`);
+});
+api.updateStatus().then(renderUpdate).catch(() => {});
+
 updateWatchUi();
 renderSites();
 loadCatalog(false);

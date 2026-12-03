@@ -27,6 +27,15 @@ contextBridge.exposeInMainWorld('api', {
   iptvUpdatePlaylist: (id, patch) => ipcRenderer.invoke('iptv:updatePlaylist', id, patch),
   iptvRemovePlaylist: id => ipcRenderer.invoke('iptv:removePlaylist', id),
   iptvResolve: (key, alt) => ipcRenderer.invoke('iptv:resolve', key, alt),
+  updateStatus: () => ipcRenderer.invoke('update:status'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  openRelease: () => ipcRenderer.invoke('update:openRelease'),
+  onUpdateStatus: fn => {
+    const h = (_e, s) => fn(s);
+    ipcRenderer.on('update:status', h);
+    return () => ipcRenderer.removeListener('update:status', h);
+  },
   onScanProgress: fn => {
     const h = (_e, msg) => fn(msg);
     ipcRenderer.on('scan:progress', h);

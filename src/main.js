@@ -6,6 +6,7 @@ const util = require('./sources/util');
 const { Registry } = require('./sources');
 const { VodRegistry } = require('./vod');
 const { IptvManager } = require('./iptv');
+const { setupUpdates } = require('./updater');
 
 function jsonFile(file) {
   return {
@@ -187,6 +188,8 @@ app.whenReady().then(() => {
   ipcMain.handle('iptv:updatePlaylist', wrap((_e, id, patch) => ({ playlist: iptv.updatePlaylist(id, patch || {}) })));
   ipcMain.handle('iptv:removePlaylist', wrap((_e, id) => { iptv.removePlaylist(id); return {}; }));
   ipcMain.handle('iptv:resolve', (_e, key, alt) => iptv.resolve(key, Number(alt) || 0));
+
+  setupUpdates(() => win, (...a) => console.log('[update]', ...a));
 
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

@@ -13,6 +13,7 @@
     "dist:zip": "electron-builder --win zip"
   },
   "dependencies": {
+    "electron-updater": "^6.3.9",
     "hls.js": "1.5.20"
   },
   "devDependencies": {
@@ -22,10 +23,35 @@
   "build": {
     "appId": "local.streamcollector.app",
     "productName": "Stream Collector",
-    "files": ["src/**/*", "package.json", "node_modules/hls.js/dist/hls.min.js"],
-    "directories": { "output": "dist" },
-    "win": { "target": ["nsis", "portable"] },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true },
-    "portable": { "artifactName": "StreamCollector-Portable-${version}.exe" }
+    "files": [
+      "src/**/*",
+      "package.json",
+      "node_modules/hls.js/dist/hls.min.js"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "StreamCollector-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "StreamCollector-Portable-${version}.exe"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "hawnji",
+        "repo": "streamcollector",
+        "releaseType": "release"
+      }
+    ]
   }
 }

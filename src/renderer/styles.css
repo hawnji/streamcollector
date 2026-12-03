@@ -283,3 +283,8 @@ button.g-name:hover { background: var(--panel-2); }
 .org-list label small { color: var(--muted); }
 .org-list label.picked { background: var(--accent-2); }
 .dialog-actions .spacer { flex: 1; }
+
+/* Update button */
+.update-btn { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; background: var(--panel-2); color: var(--text); white-space: nowrap; }
+.update-btn.ready { background: #23472f; color: #9df0c3; border-color: #2f6b43; }
+.update-btn:disabled { opacity: .8; cursor: default; }
