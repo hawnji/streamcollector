@@ -8,6 +8,8 @@ const { request, GUIDE_HOURS } = require('../sources/util');
 const org = require('./iptvorg');
 const { parseM3U } = require('./m3u');
 const { parseXmltv, decodeGuide } = require('./xmltv');
+const { BUILTIN } = require('./builtin');
+const builtinOf = pl => (pl && pl.builtin ? BUILTIN.find(b => b.builtin === pl.builtin) : null);
 
 const ORG_TTL = 24 * 3600 * 1000; // iptv-org updates its lists daily
 const INDEX_FORMAT = 2; // bump when buildIndex's output changes
@@ -37,7 +39,14 @@ class IptvManager {
     const s = this.ctx.store.get('iptv') || {};
     return {
       org: { enabled: true, countries: [], categories: [], languages: [], nsfw: false, epgUrl: '', ...(s.org || {}) },
-      playlists: s.playlists || [],
+      // Built-in playlists first (on unless turned off), then the user's own.
+      playlists: [
+        ...BUILTIN.map(b => {
+          const saved = (s.playlists || []).find(p => p.builtin === b.builtin) || {};
+          return { id: b.id, builtin: b.builtin, name: b.name, url: b.url, about: b.about, fileName: null, epgUrl: '', enabled: saved.enabled !== false };
+        }),
+        ...(s.playlists || []).filter(p => !p.builtin),
+      ],
     };
   }
   save(s) { this.ctx.store.set('iptv', s); }
@@ -180,6 +189,11 @@ class IptvManager {
     const s = this.settings();
     const pl = s.playlists.find(p => p.id === id);
     if (!pl) throw new Error('Playlist not found');
+    if (pl.builtin) {
+      if (typeof patch.enabled === 'boolean') pl.enabled = patch.enabled;
+      this.save(s);
+      return pl;
+    }
     if (typeof patch.name === 'string' && patch.name.trim()) pl.name = patch.name.trim().slice(0, 100);
     if (typeof patch.epgUrl === 'string') {
       if (patch.epgUrl && !isWeb(patch.epgUrl)) throw new Error('The guide address must start with http:// or https://');
@@ -192,6 +206,7 @@ class IptvManager {
 
   removePlaylist(id) {
     const s = this.settings();
+    if (s.playlists.some(p => p.id === id && p.builtin)) throw new Error('Built-in playlists can be turned off but not removed.');
     s.playlists = s.playlists.filter(p => p.id !== id);
     this.save(s);
     this.playlistCache.delete(id);
@@ -200,11 +215,12 @@ class IptvManager {
 
   async playlistChannels(pl, force) {
     const parsed = await this.readPlaylist(pl, force);
+    const b = builtinOf(pl);
     const seen = new Set();
     const channels = [];
     for (const e of parsed.entries) {
       const key = `iptv:pl:${pl.id}:${hash(e.url)}`;
-      if (seen.has(key)) continue;
+      if (seen.has(key) || (b && !b.keep(e))) continue;
       seen.add(key);
       channels.push({
         key,
@@ -220,7 +236,9 @@ class IptvManager {
         webUrl: null, // a playlist entry has no web page of its own
       });
     }
-    return { channels, epgUrl: pl.epgUrl || parsed.epgUrl || '' };
+    // A guide address list (comma-separated) isn't supported; use the first.
+    const epgUrl = b && b.noGuide ? '' : (pl.epgUrl || parsed.epgUrl || '').split(',')[0].trim();
+    return { channels, epgUrl: isWeb(epgUrl) ? epgUrl : '' };
   }
 
   /* ----- Guides ----- */
@@ -278,8 +296,8 @@ class IptvManager {
     await Promise.all([
       withGuide(() => this.orgChannels(force), { id: 'org', name: 'iptv-org', kind: 'org', enabled: s.org.enabled }),
       ...s.playlists.map(pl => (pl.enabled === false
-        ? Promise.resolve(sources.push({ id: pl.id, name: pl.name, kind: 'playlist', enabled: false, ok: true, count: 0, url: pl.url, fileName: pl.fileName, epgUrl: pl.epgUrl }))
-        : withGuide(() => this.playlistChannels(pl, force), { id: pl.id, name: pl.name, kind: 'playlist', enabled: true, url: pl.url, fileName: pl.fileName, epgUrl: pl.epgUrl }))),
+        ? Promise.resolve(sources.push({ id: pl.id, name: pl.name, kind: 'playlist', builtin: pl.builtin || null, about: pl.about || null, enabled: false, ok: true, count: 0, url: pl.url, fileName: pl.fileName, epgUrl: pl.epgUrl }))
+        : withGuide(() => this.playlistChannels(pl, force), { id: pl.id, name: pl.name, kind: 'playlist', builtin: pl.builtin || null, about: pl.about || null, enabled: true, url: pl.url, fileName: pl.fileName, epgUrl: pl.epgUrl }))),
     ]);
     this.byKey = new Map(all.map(c => [c.key, c]));
     const order = ['org', ...s.playlists.map(p => p.id)];

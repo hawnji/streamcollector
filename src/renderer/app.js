@@ -1282,10 +1282,10 @@ function renderIptvSources() {
         else await api.iptvUpdatePlaylist(s.id, { enabled: e.target.checked });
         loadIptv(false);
       } });
-    const row = el('li', {}, box, el('span', { class: `dot ${dot}` }), el('span', { class: 'name', title: s.url || s.fileName || '' }, s.name),
+    const row = el('li', {}, box, el('span', { class: `dot ${dot}` }), el('span', { class: 'name', title: s.about || s.url || s.fileName || '' }, s.name),
       el('span', { class: 'meta' }, s.enabled ? String(s.count || 0) : 'off'));
     if (s.kind === 'org') row.append(el('button', { class: 'icon-btn', title: 'Choose countries, categories and languages', onclick: openOrgDialog }, '⚙'));
-    else {
+    else if (!s.builtin) {
       row.append(el('button', { class: 'icon-btn', title: 'Edit name and guide', onclick: () => openPlaylistDialog(s) }, '✎'));
       row.append(el('button', { class: 'icon-btn', title: 'Remove this playlist', onclick: async () => {
         await api.iptvRemovePlaylist(s.id);

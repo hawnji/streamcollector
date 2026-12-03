@@ -107,6 +107,18 @@ const routes = {
   'iptv-org.github.io/api/': u => api[u.pathname.split('/').pop().replace('.json', '')],
   'lists.example/my.m3u': () => `#EXTM3U x-tvg-url="https://epg.example/g.xml.gz"\n#EXTINF:-1 tvg-id="News1.us",News One\nhttps://cdn/n1.m3u8\n#EXTINF:-1,Movies\nhttps://cdn/movies.mp4\n`,
   'epg.example/g.xml.gz': () => zlib.gzipSync(Buffer.from(guideXml)),
+  'raw.githubusercontent.com/Free-TV/IPTV/': () => [
+    '#EXTM3U x-tvg-url="https://epg.example/a.xml.gz, https://epg.example/b.xml.gz"',
+    '#EXTINF:-1 group-title="Italy",Rai 1', 'https://mediapolis.rai.it/rai1.m3u8',
+    '#EXTINF:-1 group-title="Poland",HBO 2 (Poland) (1080p)', 'https://hbo.example/hbo2.m3u8',
+    '#EXTINF:-1 group-title="Poland",TVP Info', 'http://185.227.34.179:8080/tvp/index.m3u8',
+    '#EXTINF:-1 group-title="Czech",Nova Cinema', 'https://sktv.mxnticek.eu/new/stream.php?ch=NovaCinema',
+    '#EXTINF:-1 group-title="Movies",Pluto TV Action', 'http://service-stitcher.clusters.pluto.tv/stitch/hls/channel/x/master.m3u8',
+    '#EXTINF:-1 group-title="Italy",Discovery Channel', 'https://streaming.aurora.enhanced.live/live/disc.m3u8',
+    '#EXTINF:-1 group-title="UK",Some Channel', 'https://www.youtube.com/@x/live',
+  ].join('\n'),
+  'i.mjh.nz/all/raw-tv.m3u8': () => '#EXTM3U x-tvg-url="https://i.mjh.nz/all/epg.xml.gz"\n#EXTINF:-1 tvg-id="mjh-seven-syd" group-title="Sydney",Seven\n#EXTVLCOPT:http-user-agent=otg/1.5.1\nhttps://i.mjh.nz/.r/seven-syd.m3u8\n',
+  'i.mjh.nz/all/epg.xml.gz': () => zlib.gzipSync(Buffer.from('<tv></tv>')),
 };
 util.setFetch(async url => {
   const u = new URL(url);
@@ -128,12 +140,12 @@ util.setFetch(async url => {
   const m = new IptvManager(ctx, dir);
   let r = await m.load();
   assert.equal(r.sources[0].needsFilter, true);
-  assert.equal(r.channels.length, 0);
+  assert.equal(r.channels.filter(c => c.key.startsWith('iptv:org:')).length, 0);
   const opts = await m.orgOptions();
   assert.deepEqual(opts.countries.map(c => c.name), ['🇫🇷 France', '🇺🇸 United States']);
   m.setOrg({ categories: [org.ADULT], nsfw: true });
   r = await m.load();
-  assert.deepEqual(r.channels.map(c => [c.name, c.category]), [['Adult', 'Adult (NSFW)']]);
+  assert.deepEqual(r.channels.filter(c => c.key.startsWith('iptv:org:')).map(c => [c.name, c.category]), [['Adult', 'Adult (NSFW)']]);
   m.setOrg({ nsfw: false });
   assert.equal((await m.load()).sources[0].needsFilter, true);
   m.setOrg({ countries: ['US'], categories: [] });
@@ -148,10 +160,18 @@ util.setFetch(async url => {
   assert.equal(fromFile.playlist.name, 'family');
 
   r = await m.load();
-  assert.deepEqual(r.sources.map(s => [s.name, s.count]), [['iptv-org', 1], ['lists.example', 2], ['family', 1]]);
+  assert.deepEqual(r.sources.map(s => [s.name, s.count]), [['iptv-org', 1], ['Free-TV', 2], ['Australia & NZ (mjh)', 1], ['lists.example', 2], ['family', 1]]);
+  assert.deepEqual(r.channels.filter(c => c.source === 'pl-freetv').map(c => c.name), ['Rai 1', 'Discovery Channel'], 'pay restreams, Pluto and YouTube left out');
+  assert.ok(!r.sources[1].guideError && r.sources[1].guideCount == null, "Free-TV's guide files are not loaded");
+  assert.equal(r.channels.find(c => c.source === 'pl-mjh').streams[0].userAgent, 'otg/1.5.1');
+  assert.throws(() => m.removePlaylist('freetv'), /turned off/);
+  m.updatePlaylist('freetv', { enabled: false, name: 'x' });
+  const offList = await m.load();
+  assert.deepEqual(offList.sources.find(s => s.id === 'freetv'), { ...offList.sources.find(s => s.id === 'freetv'), enabled: false, name: 'Free-TV', count: 0 });
+  m.updatePlaylist('freetv', { enabled: true });
   const plNews = r.channels.find(c => c.sourceName === 'lists.example' && c.name === 'News One');
   assert.equal(plNews.programs[0].title, 'Morning & News', 'guide from the playlist header');
-  assert.equal(r.sources[1].guideCount, 2, 'News One by id, Movies by name');
+  assert.equal(r.sources.find(s => s.name === 'lists.example').guideCount, 2, 'News One by id, Movies by name');
   assert.equal(r.channels.find(c => c.name === 'Cartoons').category, 'Kids');
 
   const orgNews = r.channels.find(c => c.key === 'iptv:org:News1.us');
@@ -186,6 +206,7 @@ util.setFetch(async url => {
   assert.equal(r.sources[0].ok, true);
   assert.equal(r.sources[0].count, 1);
   assert.ok(r.sources[0].stale);
+  assert.ok(mem.iptv.playlists.some(p => p.builtin === 'freetv'), 'built-in on/off is saved');
 
   console.log('All IPTV tests passed');
 })().catch(e => { console.error(e); process.exit(1); });
