@@ -1,7 +1,7 @@
 {
   "name": "stream-collector",
   "productName": "Stream Collector",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Browse free live TV from Pluto TV, Tubi and Plex in one catalog and watch several channels at once.",
   "main": "src/main.js",
   "author": "Hawnji",
