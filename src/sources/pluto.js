@@ -61,9 +61,10 @@ module.exports = function createPluto(ctx) {
           { headers: auth }
         );
         for (const row of tl.data || []) {
-          const p = currentProgram(row.timeline, 'start', 'stop');
+          const timeline = row.timelines || row.timeline || [];
+          const p = currentProgram(timeline, 'start', 'stop');
           if (p) nowOf.set(row.channelId, p.title || (p.episode && p.episode.name));
-          progOf.set(row.channelId, toPrograms(row.timeline, t => ({
+          progOf.set(row.channelId, toPrograms(timeline, t => ({
             title: t.title || (t.episode && t.episode.name),
             subtitle: t.episode && t.episode.name && t.episode.name !== t.title ? t.episode.name : '',
             start: Date.parse(t.start),

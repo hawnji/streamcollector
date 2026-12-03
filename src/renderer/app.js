@@ -64,6 +64,8 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
 /* ---------- Catalog ---------- */
 async function loadCatalog(force = false) {
   $('#catalogStatus').textContent = force ? 'Refreshing every source…' : 'Loading channels…';
+  state.catalogLoading = true;
+  if (state.view === 'guide') renderGuide();
   $('#refresh').disabled = true;
   try {
     const { channels, sources } = await api.loadCatalog(force);
@@ -80,7 +82,9 @@ async function loadCatalog(force = false) {
   } catch (e) {
     $('#catalogStatus').textContent = `Could not load channels: ${e.message}`;
   } finally {
+    state.catalogLoading = false;
     $('#refresh').disabled = false;
+    if (state.view === 'guide') renderGuide();
   }
 }
 
@@ -742,7 +746,9 @@ function renderGuide(scrollToNow = false) {
   grid.replaceChildren();
   grid.style.width = `${GUIDE_NAME_W + width}px`;
   const withSched = state.channels.filter(c => (c.programs || []).length).length;
-  $('#guideStatus').textContent = `${list.length} channels · ${withSched} of ${state.channels.length} have a schedule`;
+  $('#guideStatus').textContent = state.catalogLoading && !state.channels.length
+    ? 'Loading channels and schedules… the first load can take a minute.'
+    : `${list.length} channels · ${withSched} of ${state.channels.length} have a schedule${state.catalogLoading ? ' · updating…' : ''}`;
 
   // Header: times every half hour.
   const head = el('div', { class: 'g-row g-head' }, el('div', { class: 'g-name' }, new Date(t0).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })));
@@ -756,7 +762,9 @@ function renderGuide(scrollToNow = false) {
   positionNowLine();
 
   if (!list.length) {
-    grid.append(el('div', { class: 'g-empty' }, state.channels.length ? 'No channels match. Try another source or category, or untick "Only channels with a schedule".' : 'Loading channels…'));
+    grid.append(el('div', { class: 'g-empty' }, state.channels.length
+      ? 'No channels match. Try another source or category, or untick "Only channels with a schedule".'
+      : state.catalogLoading ? 'Loading channels…' : 'No channels loaded. Check that a source is turned on in Live, then press Refresh.'));
     return;
   }
 
