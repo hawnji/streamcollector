@@ -10,6 +10,7 @@ const { parseM3U } = require('./m3u');
 const { parseXmltv, decodeGuide } = require('./xmltv');
 
 const ORG_TTL = 24 * 3600 * 1000; // iptv-org updates its lists daily
+const INDEX_FORMAT = 2; // bump when buildIndex's output changes
 const PLAYLIST_TTL = 3 * 3600 * 1000;
 const GUIDE_TTL = 3 * 3600 * 1000;
 const MAX_GUIDE_BYTES = 300 * 1024 * 1024;
@@ -47,8 +48,12 @@ class IptvManager {
     if (!this.index) {
       try {
         const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-        this.index = saved.index;
-        this.indexUpdated = saved.updated;
+        // A list saved by an older version lacks newer fields (such as the
+        // Adult category), so it is downloaded again.
+        if (saved.format === INDEX_FORMAT) {
+          this.index = saved.index;
+          this.indexUpdated = saved.updated;
+        }
       } catch (_) {}
     }
     if (this.index && !force && Date.now() - this.indexUpdated < ORG_TTL) return this.index;
@@ -56,7 +61,7 @@ class IptvManager {
       const data = await org.fetchApi();
       this.index = org.buildIndex(data);
       this.indexUpdated = Date.now();
-      try { fs.writeFileSync(file, JSON.stringify({ updated: this.indexUpdated, index: this.index })); } catch (_) {}
+      try { fs.writeFileSync(file, JSON.stringify({ format: INDEX_FORMAT, updated: this.indexUpdated, index: this.index })); } catch (_) {}
     } catch (e) {
       if (!this.index) throw e;
       this.ctx.log(`iptv-org refresh failed, using saved list: ${e.message}`);

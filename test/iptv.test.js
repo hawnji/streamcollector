@@ -170,6 +170,15 @@ util.setFetch(async url => {
   m2.removePlaylist(fromFile.playlist.id);
   assert.ok(!(await m2.load()).channels.some(c => c.name === 'Cartoons'));
 
+  // A list saved by an older version (no Adult category) is downloaded again.
+  const saved = path.join(dir, 'iptv-org.json');
+  const cur = JSON.parse(fs.readFileSync(saved, 'utf8'));
+  assert.ok(cur.format);
+  delete cur.index.adultCategory;
+  fs.writeFileSync(saved, JSON.stringify({ updated: Date.now(), index: cur.index }));
+  assert.equal((await new IptvManager(ctx, dir).orgOptions()).adultCategory.name, 'Adult (NSFW)');
+  assert.ok(JSON.parse(fs.readFileSync(saved, 'utf8')).format, 'saved again in the new format');
+
   // iptv-org offline: the saved list is used.
   delete routes['iptv-org.github.io/api/'];
   const m3 = new IptvManager(ctx, dir);
