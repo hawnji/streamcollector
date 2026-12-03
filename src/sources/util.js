@@ -14,6 +14,8 @@ async function request(url, { method = 'GET', headers = {}, body, timeoutMs = 15
     if (!res.ok) {
       const err = new Error(`HTTP ${res.status} from ${new URL(url).host}`);
       err.status = res.status;
+      const ra = res.headers && typeof res.headers.get === 'function' ? res.headers.get('retry-after') : null;
+      if (ra) err.retryAfter = /^\d+$/.test(ra) ? Number(ra) * 1000 : Math.max(0, Date.parse(ra) - Date.now()) || null;
       throw err;
     }
     return res;

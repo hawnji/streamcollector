@@ -1299,8 +1299,8 @@ function renderIptvSources() {
     if (s.kind === 'org' && s.enabled && s.ok) {
       if (s.needsFilter) notes.push('Pick channels with ⚙ to load some.');
       else if (s.capped) notes.push(`Showing the first ${s.count} of ${s.total}. Narrow your choices to see the rest.`);
-      if (s.stale) notes.push(`Couldn't update, using the saved list (${s.stale}).`);
     }
+    if (s.enabled && s.ok && s.stale) notes.push(`Couldn't update, using the saved list (${s.stale}).`);
     if (s.guideError) { notes.push(`Guide: ${s.guideError}`); bad = true; } else if (s.guideCount != null && s.enabled) notes.push(`Guide for ${s.guideCount} channel${s.guideCount === 1 ? '' : 's'}`);
     if (notes.length) row.append(el('span', { class: `sub ${bad ? 'bad' : ''}` }, notes.join(' ')));
     ul.append(row);

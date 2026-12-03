@@ -17,6 +17,37 @@ const PLAYLIST_TTL = 3 * 3600 * 1000;
 const GUIDE_TTL = 3 * 3600 * 1000;
 const MAX_GUIDE_BYTES = 300 * 1024 * 1024;
 
+const BUILTIN_TTL = 12 * 3600 * 1000; // built-in lists change slowly; don't hammer GitHub
+
+// github.com page and /raw/ links are rate-limited much harder than the raw
+// file host, so point them straight at raw.githubusercontent.com.
+function directUrl(url) {
+  const m = String(url).trim().match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+?)(?:\?.*)?$/i);
+  return m ? `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}` : String(url).trim();
+}
+
+const wait = ms => new Promise(r => setTimeout(r, ms));
+// Download, waiting and retrying (twice at most) when the server says it is
+// busy or rate-limited (HTTP 429/503), as its Retry-After header asks.
+async function download(url, opts, { waits = [2000, 6000], maxWait = 15000 } = {}) {
+  for (let i = 0; ; i++) {
+    try {
+      return await request(url, opts);
+    } catch (e) {
+      if (![429, 503].includes(e.status) || i >= waits.length) throw friendly(e);
+      await wait(Math.min(e.retryAfter || waits[i], maxWait));
+    }
+  }
+}
+function friendly(e) {
+  if (e.status === 429) {
+    const err = new Error(`${e.message.replace(/^HTTP 429 from /, '')} is limiting how often lists can be downloaded right now (HTTP 429). Try again in a few minutes.`);
+    err.status = 429;
+    return err;
+  }
+  return e;
+}
+
 const hash = s => crypto.createHash('sha1').update(s).digest('hex').slice(0, 12);
 const isWeb = u => typeof u === 'string' && /^https?:\/\//i.test(u.trim());
 const titleCase = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -144,17 +175,35 @@ class IptvManager {
   /* ----- Playlists ----- */
   async readPlaylist(pl, force) {
     const hit = this.playlistCache.get(pl.id);
-    if (hit && !force && Date.now() - hit.at < PLAYLIST_TTL) return hit.parsed;
+    const ttl = pl.builtin ? BUILTIN_TTL : PLAYLIST_TTL;
+    // Built-in lists can't be refreshed by hand more than once every 10 minutes.
+    const minAge = pl.builtin && force ? 10 * 60 * 1000 : ttl;
+    if (hit && Date.now() - hit.at < minAge && (!force || pl.builtin)) return hit.parsed;
+    const file = path.join(this.dir, 'playlists', `${pl.id}.m3u`);
+    const saved = () => { try { return { text: fs.readFileSync(file, 'utf8'), at: fs.statSync(file).mtimeMs }; } catch (_) { return null; } };
     let text;
+    let at = Date.now();
+    let stale = null;
     if (pl.url) {
-      const res = await request(pl.url, { headers: { Accept: '*/*' }, timeoutMs: 60000 });
-      text = decodeGuide(Buffer.from(await res.arrayBuffer())); // plain or gzip (.m3u.gz)
-      try { fs.writeFileSync(path.join(this.dir, 'playlists', `${pl.id}.m3u`), text); } catch (_) {}
+      const copy = saved();
+      if (copy && !force && Date.now() - copy.at < ttl) ({ text, at } = copy); // saved copy still fresh (e.g. after a restart)
+      else {
+        try {
+          const res = await download(directUrl(pl.url), { headers: { Accept: '*/*' }, timeoutMs: 60000 });
+          text = decodeGuide(Buffer.from(await res.arrayBuffer())); // plain or gzip (.m3u.gz)
+          try { fs.writeFileSync(file, text); } catch (_) {}
+        } catch (e) {
+          if (!copy) throw e;
+          ({ text, at } = copy); // keep using the last good copy
+          stale = e.message;
+        }
+      }
     } else {
-      text = fs.readFileSync(path.join(this.dir, 'playlists', `${pl.id}.m3u`), 'utf8');
+      text = fs.readFileSync(file, 'utf8');
     }
     const parsed = parseM3U(text);
-    this.playlistCache.set(pl.id, { at: Date.now(), parsed });
+    parsed.stale = stale;
+    this.playlistCache.set(pl.id, { at: stale ? Date.now() - ttl + 5 * 60 * 1000 : at, parsed }); // after a failure, retry in 5 minutes
     return parsed;
   }
 
@@ -169,7 +218,7 @@ class IptvManager {
     let parsed;
     if (url) {
       if (!isWeb(url)) throw new Error('The playlist address must start with http:// or https://');
-      pl.url = url.trim();
+      pl.url = directUrl(url);
       try { parsed = await this.readPlaylist(pl, true); } catch (e) { throw new Error(`Couldn't download the playlist: ${e.message}`); }
     } else if (typeof text === 'string') {
       parsed = parseM3U(text);
@@ -238,7 +287,7 @@ class IptvManager {
     }
     // A guide address list (comma-separated) isn't supported; use the first.
     const epgUrl = b && b.noGuide ? '' : (pl.epgUrl || parsed.epgUrl || '').split(',')[0].trim();
-    return { channels, epgUrl: isWeb(epgUrl) ? epgUrl : '' };
+    return { channels, epgUrl: isWeb(epgUrl) ? epgUrl : '', status: parsed.stale ? { stale: parsed.stale } : null };
   }
 
   /* ----- Guides ----- */

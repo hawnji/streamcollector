@@ -103,6 +103,7 @@ assert.deepEqual(org.filterEntries(index, { categories: ['news', org.ADULT], nsf
 
 // --- Manager (playlists, guides, headers) ---
 const guideXml = xml;
+let busy = 0;
 const routes = {
   'iptv-org.github.io/api/': u => api[u.pathname.split('/').pop().replace('.json', '')],
   'lists.example/my.m3u': () => `#EXTM3U x-tvg-url="https://epg.example/g.xml.gz"\n#EXTINF:-1 tvg-id="News1.us",News One\nhttps://cdn/n1.m3u8\n#EXTINF:-1,Movies\nhttps://cdn/movies.mp4\n`,
@@ -119,6 +120,7 @@ const routes = {
   ].join('\n'),
   'i.mjh.nz/all/raw-tv.m3u8': () => '#EXTM3U x-tvg-url="https://i.mjh.nz/all/epg.xml.gz"\n#EXTINF:-1 tvg-id="mjh-seven-syd" group-title="Sydney",Seven\n#EXTVLCOPT:http-user-agent=otg/1.5.1\nhttps://i.mjh.nz/.r/seven-syd.m3u8\n',
   'lists.example/packed.m3u.gz': () => zlib.gzipSync(Buffer.from('#EXTM3U\n#EXTINF:-1,Packed One\nhttps://cdn/p1.m3u8\n')),
+  'raw.githubusercontent.com/someone/lists/main/busy.m3u': () => (busy-- > 0 ? { status429: true } : '#EXTM3U\n#EXTINF:-1,Busy One\nhttps://cdn/b1.m3u8\n'),
   'i.mjh.nz/all/epg.xml.gz': () => zlib.gzipSync(Buffer.from('<tv></tv>')),
 };
 util.setFetch(async url => {
@@ -126,6 +128,7 @@ util.setFetch(async url => {
   const key = Object.keys(routes).find(k => (u.host + u.pathname).startsWith(k));
   if (!key) return { ok: false, status: 404 };
   const body = routes[key](u);
+  if (body && body.status429) return { ok: false, status: 429, headers: { get: h => (h === 'retry-after' ? '0' : null) } };
   return {
     ok: true, status: 200,
     json: async () => body,
@@ -154,6 +157,21 @@ util.setFetch(async url => {
 
   await assert.rejects(m.addPlaylist({ url: 'https://lists.example/missing.m3u' }));
   await assert.rejects(m.addPlaylist({ text: 'not a playlist', fileName: 'x.m3u' }), /No channels/);
+  // github.com links go to the raw file host; a 429 is waited out and retried.
+  busy = 1;
+  const gh = await m.addPlaylist({ url: 'https://github.com/someone/lists/blob/main/busy.m3u' });
+  assert.equal(gh.playlist.url, 'https://raw.githubusercontent.com/someone/lists/main/busy.m3u');
+  assert.equal(gh.count, 1, 'retried after HTTP 429');
+  // Still rate-limited after the retries: the saved copy is used.
+  busy = 9;
+  r = await m.load(true);
+  const ghSrc = r.sources.find(x => x.id === gh.playlist.id);
+  assert.equal(ghSrc.count, 1);
+  assert.match(ghSrc.stale, /limiting how often/);
+  m.removePlaylist(gh.playlist.id);
+  busy = 9;
+  await assert.rejects(m.addPlaylist({ url: 'https://raw.githubusercontent.com/someone/lists/main/busy.m3u' }), /Try again in a few minutes/);
+  busy = 0;
   const packed = await m.addPlaylist({ url: 'https://lists.example/packed.m3u.gz' });
   assert.equal(packed.count, 1, 'gzip playlist by address');
   m.removePlaylist(packed.playlist.id);
