@@ -138,6 +138,32 @@ util.setFetch(async (url, opts) => {
   m.updatePlaylist('p1', { groups: [], url: 'https://github.com/a/b/blob/main/c.m3u' });
   assert.equal(mem.iptv.playlists.find(x => x.id === 'p1').url, 'https://raw.githubusercontent.com/a/b/main/c.m3u');
 
+  // Duplicate detection: tvg-id first, then cleaned-up names.
+  const { groupDuplicates, normName } = require('../src/iptv');
+  assert.equal(normName('Rai 1 (1080p) [Geo-blocked]'), normName('RAI 1 HD'));
+  assert.equal(normName('CNN US'), normName('cnn.us'));
+  assert.equal(normName('Now 80\'s FHD'), normName('Now 80s'));
+  assert.notEqual(normName('CNN International'), normName('CNN'));
+  const dup = groupDuplicates([
+    { key: 'a', name: 'Rai 1', country: 'Italy', tvgId: 'Rai1.it' },
+    { key: 'b', name: 'RAI 1 HD', category: 'Italy' },
+    { key: 'c', name: 'Rai Uno', tvgId: 'rai1.it@SD' },
+    { key: 'd', name: 'ABC News', category: 'Australia' },
+    { key: 'e', name: 'ABC News', category: 'USA' },
+    { key: 'f', name: 'ABC News (720p)', category: 'News' },
+  ]).map(g => g.map(c => c.key).join(''));
+  assert.deepEqual(dup, ['abc', 'df', 'e'], 'different countries are kept apart; a topic group is not a country');
+
+  // Check interval: a setting from 6 to 12 hours.
+  assert.equal(m.settings().health.interval, 6, 'every 6 hours by default');
+  assert.equal(m.setHealth({ interval: 24 }).interval, 12);
+  assert.equal(m.setHealth({ interval: 3 }).interval, 6);
+  assert.equal(m.setHealth({ interval: 8 }).interval, 8);
+  const h4 = new HealthStore(path.join(dir, 'h4.json'), { now: () => now });
+  h4.record('https://i.example/a', { ok: true });
+  now += 7 * HOUR;
+  assert.ok(h4.due('https://i.example/a', 6 * HOUR) && !h4.due('https://i.example/a', 12 * HOUR));
+
   console.log('All health tests passed');
   process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

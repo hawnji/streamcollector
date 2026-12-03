@@ -5,8 +5,8 @@
 // it is a master playlist, and the first 64 KB of one segment. At most
 // CONCURRENCY checks run at once, never two on the same host at a time, with
 // a pause between requests to a host, and each run checks at most RUN_LIMIT
-// streams that are due. Streams are checked again after a while depending on
-// how they did (working: 12 h, failing: 3 h, dead: 2 days).
+// streams that are due. A stream is due again after the check interval (6–12
+// hours, a setting); dead streams only every 2 days.
 //
 // Status of a stream:
 //   ok       - the last check (or playback) worked
@@ -20,11 +20,12 @@ const { request } = require('../sources/util');
 const HOUR = 3600 * 1000;
 const DEAD_FAILS = 4;
 const DEAD_AFTER = 48 * HOUR;
-const RECHECK = { ok: 12 * HOUR, failing: 3 * HOUR, dead: 48 * HOUR, unknown: 0 };
+const RECHECK = { dead: 48 * HOUR, unknown: 0 };
+const DEFAULT_EVERY = 6 * HOUR;
 const FORGET_AFTER = 30 * 24 * HOUR; // drop records of streams no longer listed
 const CONCURRENCY = 3;
 const HOST_GAP = 1500;
-const RUN_LIMIT = 400;
+const RUN_LIMIT = 5000;
 const TIMEOUT = 12000;
 const MAX_BYTES = 64 * 1024;
 
@@ -160,10 +161,14 @@ class HealthStore {
     return this.status(url);
   }
 
-  due(url) {
+  // Due for a check: after `every` (minus 10 minutes, so a run on schedule
+  // picks it up), dead ones only every 2 days.
+  due(url, every = DEFAULT_EVERY) {
     const r = this.get(url);
     if (!r) return true;
-    return this.now() - r.checkedAt >= RECHECK[this.status(url)];
+    const st = this.status(url);
+    const gap = st in RECHECK ? RECHECK[st] : every - 10 * 60 * 1000;
+    return this.now() - r.checkedAt >= gap;
   }
 
   // Mark streams that are still listed, forget old ones that are not.
@@ -175,14 +180,14 @@ class HealthStore {
   }
 
   // Check the streams that are due (oldest first), politely.
-  async run(streams, { limit = RUN_LIMIT, force = false, onProgress = () => {}, probeFn = probe, gap = HOST_GAP } = {}) {
+  async run(streams, { limit = RUN_LIMIT, every = DEFAULT_EVERY, force = false, onProgress = () => {}, probeFn = probe, gap = HOST_GAP } = {}) {
     if (this.running) return this.progress;
     const seen = new Set();
     const todo = [];
     for (const s of streams) {
       if (!s || !s.url || seen.has(s.url)) continue;
       seen.add(s.url);
-      if (force || this.due(s.url)) todo.push(s);
+      if (force || this.due(s.url, every)) todo.push(s);
     }
     todo.sort((a, b) => ((this.get(a.url) || {}).checkedAt || 0) - ((this.get(b.url) || {}).checkedAt || 0));
     const list = todo.slice(0, limit);

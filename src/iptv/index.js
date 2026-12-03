@@ -49,18 +49,67 @@ function friendly(e) {
   return e;
 }
 
-// The same channel listed by several sources: matched by its guide ID when
-// it has one, otherwise by its name within the same country or group.
-function channelIdentity(c) {
-  const id = String(c.tvgId || '').trim().toLowerCase().replace(/@.*$/, '');
-  if (id) return `id:${id}`;
-  const name = String(c.name).toLowerCase()
+// Duplicate detection. Two listings are the same channel when they share a
+// guide ID (tvg-id), or when their cleaned-up names match: case, punctuation,
+// quality tags (HD, FHD, 4K, 720p...), labels in brackets ([Geo-blocked],
+// (Poland)...) and a trailing country code are ignored. Names only match
+// when the two listings don't name different countries.
+const QUALITY = /\b(hd|sd|fhd|uhd|hevc|h265|4k|8k|\d{3,4}[pi])\b/g;
+const COUNTRY_CODES = new Set('us usa uk gb ca au nz ie in de at ch fr be nl lu it es pt br mx ar cl co pe ve pl cz sk hu ro bg gr tr ru ua by se no dk fi is ee lv lt hr si rs ba mk al me cy mt il ae sa qa kw eg ma dz tn ng za ke jp kr cn tw hk sg my ph id th vn pk bd'.split(' '));
+function normName(name) {
+  let n = String(name || '').toLowerCase()
     .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
-    .replace(/[\u24b6-\u24e9]/g, ' ') // Ⓖ Ⓢ Ⓨ marks
-    .replace(/\b(hd|sd|fhd|uhd|4k|1080p|720p|576[ip]|480p)\b/g, ' ')
-    .replace(/[^\p{L}\p{N}]+/gu, '');
-  const where = String(c.country || c.category || '').toLowerCase().replace(/^[^\p{L}]+/u, '');
-  return `n:${name}|${where}`;
+    .replace(/[Ⓐ-ⓩ]/g, ' ') // Ⓖ Ⓢ Ⓨ marks
+    .replace(/\bnot 24\/7\b|\bgeo[- ]?blocked\b/g, ' ')
+    .replace(QUALITY, ' ')
+    .replace(/\.[a-z]{2}\b/g, ' ') // "cnn.us"
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  const words = n.split(' ');
+  if (words.length > 1 && COUNTRY_CODES.has(words[words.length - 1])) words.pop();
+  n = words.join('');
+  return n;
+}
+// Where a listing is from: its country, or a playlist group that names a
+// place (Free-TV groups by country, mjh by city) rather than a topic.
+const TOPIC = /news|business|music|movie|film|cinema|documentar|kids|child|cartoon|anim|sport|entertain|relig|vod|general|lifestyle|cook|food|comedy|weather|shop|radio|cultur|educat|series|classic|outdoor|travel|auto|legislat|science|other|undefined|uncategor|\((en|ar|es|fr|de)\)/i;
+const countryOf = c => {
+  const place = c.country || (c.category && !TOPIC.test(c.category) ? c.category : '');
+  return String(place).toLowerCase().replace(/^[^\p{L}]+/u, '').trim();
+};
+
+// Groups listings into channels: by tvg-id first, then by cleaned-up name.
+function groupDuplicates(all) {
+  const parent = all.map((_, i) => i);
+  const find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const countries = all.map(c => new Set(countryOf(c) ? [countryOf(c)] : []));
+  const join = (a, b, checkCountry) => {
+    a = find(a); b = find(b);
+    if (a === b) return;
+    if (checkCountry && countries[a].size && countries[b].size && ![...countries[a]].some(x => countries[b].has(x))) return;
+    if (b < a) [a, b] = [b, a]; // keep the first listing as the root
+    parent[b] = a;
+    countries[b].forEach(x => countries[a].add(x));
+  };
+  const byId = new Map();
+  all.forEach((c, i) => {
+    const id = String(c.tvgId || '').trim().toLowerCase().replace(/@.*$/, '');
+    if (!id) return;
+    if (byId.has(id)) join(byId.get(id), i, false); else byId.set(id, i);
+  });
+  const byName = new Map();
+  all.forEach((c, i) => {
+    const n = normName(c.name);
+    if (n.length < 2) return;
+    if (byName.has(n)) join(byName.get(n), i, true); else byName.set(n, i);
+  });
+  const groups = new Map();
+  all.forEach((c, i) => {
+    const r = find(i);
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r).push(c);
+  });
+  return [...groups.keys()].sort((a, b) => a - b).map(r => groups.get(r));
 }
 
 const hash = s => crypto.createHash('sha1').update(s).digest('hex').slice(0, 12);
@@ -89,7 +138,7 @@ class IptvManager {
     return {
       org: { enabled: true, countries: [], categories: [], languages: [], nsfw: false, epgUrl: '', ...(s.org || {}) },
       // Built-in playlists first (on unless turned off), then the user's own.
-      health: { auto: true, showDead: false, merge: true, ...(s.health || {}) },
+      health: { auto: true, showDead: false, merge: true, interval: 6, ...(s.health || {}) },
       playlists: [
         ...BUILTIN.map(b => {
           const saved = (s.playlists || []).find(p => p.builtin === b.builtin) || {};
@@ -407,21 +456,14 @@ class IptvManager {
   // addresses), put the healthiest address first, and hide dead channels
   // unless they're asked for.
   applyHealth(all, opts = this.settings().health) {
-    const groups = new Map();
-    const list = [];
-    for (const c of all) {
-      const id = opts.merge ? channelIdentity(c) : c.key;
-      const g = groups.get(id);
-      if (g) g.push(c); else { groups.set(id, [c]); list.push(id); }
-    }
+    const list = opts.merge ? groupDuplicates(all) : all.map(c => [c]);
     const byKey = new Map();
     const channels = [];
     const dead = [];
     let working = 0;
     let failing = 0;
     let unknown = 0;
-    for (const id of list) {
-      const g = groups.get(id);
+    for (const g of list) {
       const streams = [];
       const seen = new Set();
       for (const c of g) for (const st of c.streams) {
@@ -479,8 +521,11 @@ class IptvManager {
     const s = this.settings();
     const h = { ...s.health };
     for (const k of ['auto', 'showDead', 'merge']) if (typeof patch[k] === 'boolean') h[k] = patch[k];
+    if (patch.interval != null) h.interval = Math.min(12, Math.max(6, Math.round(Number(patch.interval)) || 6));
+    const intervalChanged = h.interval !== s.health.interval;
     s.health = h;
     this.save(s);
+    if (intervalChanged) { clearTimeout(this.healthTimer); this.healthTimer = null; }
     this.scheduleHealth();
     return h;
   }
@@ -488,7 +533,8 @@ class IptvManager {
   // Check due streams now (or every listed stream with force).
   async checkHealth({ force = false } = {}) {
     const streams = this.allChannels.flatMap(c => c.streams);
-    return this.health.run(streams, { force, onProgress: p => this.ctx.notify && this.ctx.notify('iptv:health', p) });
+    const every = this.settings().health.interval * 3600 * 1000;
+    return this.health.run(streams, { force, every, onProgress: p => this.ctx.notify && this.ctx.notify('iptv:health', p) });
   }
 
   // Playback in a tile counts as a check too.
@@ -499,14 +545,15 @@ class IptvManager {
     return this.health.record(st.url, { ok: !!ok, error: error ? String(error).slice(0, 200) : 'did not play here' }, 'play');
   }
 
-  // Automatic checks: 2 minutes after the list loads, then every 30 minutes.
+  // Automatic checks: 2 minutes after the list loads, then every 6–12 hours
+  // (the Stream health setting). Each run checks the streams that are due.
   scheduleHealth() {
     const auto = this.settings().health.auto;
     if (!auto) { clearTimeout(this.healthTimer); this.healthTimer = null; this.health.stop(); return; }
     if (this.healthTimer || this.ctx.noHealthTimer) return;
     const tick = async () => {
       try { if (this.allChannels.length) await this.checkHealth(); } catch (e) { this.ctx.log(`health check failed: ${e.message}`); }
-      this.healthTimer = setTimeout(tick, 30 * 60 * 1000);
+      this.healthTimer = setTimeout(tick, this.settings().health.interval * 3600 * 1000);
     };
     this.healthTimer = setTimeout(tick, 2 * 60 * 1000);
   }
@@ -529,4 +576,4 @@ class IptvManager {
   }
 }
 
-module.exports = { IptvManager };
+module.exports = { IptvManager, groupDuplicates, normName };

@@ -1543,6 +1543,8 @@ function renderHealth(progress) {
   const h = iptv.health;
   if (!h) return;
   $('#healthAuto').checked = h.auto;
+  $('#healthInterval').value = String(h.interval || 6);
+  $('#healthInterval').disabled = !h.auto;
   $('#healthShowDead').checked = h.showDead;
   $('#healthMerge').checked = h.merge;
   const bits = [`${h.working} working`, `${h.failing} having trouble`, `${h.dead} dead`];
@@ -1561,6 +1563,7 @@ api.onIptvHealth(p => {
 });
 const setHealth = async patch => { await api.iptvSetHealth(patch); loadIptv(false); };
 $('#healthAuto').addEventListener('change', e => setHealth({ auto: e.target.checked }));
+$('#healthInterval').addEventListener('change', e => setHealth({ interval: Number(e.target.value) }));
 $('#healthShowDead').addEventListener('change', e => setHealth({ showDead: e.target.checked }));
 $('#healthMerge').addEventListener('change', e => setHealth({ merge: e.target.checked }));
 $('#healthCheck').addEventListener('click', async () => {

@@ -106,7 +106,8 @@
         <div class="iptv-health">
           <div id="healthSummary" class="muted small">Not checked yet.</div>
           <div id="healthProgress" class="muted small"></div>
-          <label class="check small"><input type="checkbox" id="healthAuto"> Check streams automatically</label>
+          <label class="check small"><input type="checkbox" id="healthAuto"> Check streams automatically, every
+            <select id="healthInterval" title="How often each stream is checked"><option value="6">6</option><option value="8">8</option><option value="10">10</option><option value="12">12</option></select> hours</label>
           <label class="check small"><input type="checkbox" id="healthShowDead"> Show dead channels</label>
           <label class="check small"><input type="checkbox" id="healthMerge"> Merge the same channel from several sources</label>
           <button id="healthCheck" class="ghost small full" title="Check the streams that are due now">Check streams now</button>
