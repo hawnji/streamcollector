@@ -106,8 +106,8 @@
         <div class="iptv-health">
           <div id="healthSummary" class="muted small">Not checked yet.</div>
           <div id="healthProgress" class="muted small"></div>
-          <label class="check small"><input type="checkbox" id="healthAuto"> Check streams automatically, every
-            <select id="healthInterval" title="How often each stream is checked"><option value="6">6</option><option value="8">8</option><option value="10">10</option><option value="12">12</option></select> hours</label>
+          <label class="check small"><input type="checkbox" id="healthAuto"> Check streams automatically</label>
+          <label class="small health-every">Every <select id="healthInterval" title="How often each stream is checked"><option value="6">6</option><option value="8">8</option><option value="10">10</option><option value="12">12</option></select> hours</label>
           <label class="check small"><input type="checkbox" id="healthShowDead"> Show dead channels</label>
           <label class="check small"><input type="checkbox" id="healthMerge"> Merge the same channel from several sources</label>
           <button id="healthCheck" class="ghost small full" title="Check the streams that are due now">Check streams now</button>
@@ -183,9 +183,9 @@
       <h2>Choose iptv-org channels</h2>
       <p class="muted small">Channels that match all the boxes you use are loaded (pick at least one). Leave a box empty to allow any. <span id="orgUpdated"></span></p>
       <div class="org-cols">
-        <div class="org-col"><h4>Countries <span class="count" id="orgCountN-countries"></span></h4><input type="search" class="org-filter" data-list="countries" placeholder="Filter countries"><div class="org-list" id="orgList-countries"></div></div>
-        <div class="org-col"><h4>Categories <span class="count" id="orgCountN-categories"></span></h4><input type="search" class="org-filter" data-list="categories" placeholder="Filter categories"><div class="org-list" id="orgList-categories"></div></div>
-        <div class="org-col"><h4>Languages <span class="count" id="orgCountN-languages"></span></h4><input type="search" class="org-filter" data-list="languages" placeholder="Filter languages"><div class="org-list" id="orgList-languages"></div></div>
+        <div class="org-col"><h4>Countries <span class="count" id="orgCountN-countries"></span> <span class="pick-all"><button type="button" class="link" data-all="countries" title="Tick all (or all that match the filter)">Select all</button> · <button type="button" class="link" data-none="countries">Clear</button></span></h4><input type="search" class="org-filter" data-list="countries" placeholder="Filter countries"><div class="org-list" id="orgList-countries"></div></div>
+        <div class="org-col"><h4>Categories <span class="count" id="orgCountN-categories"></span> <span class="pick-all"><button type="button" class="link" data-all="categories" title="Tick all (or all that match the filter)">Select all</button> · <button type="button" class="link" data-none="categories">Clear</button></span></h4><input type="search" class="org-filter" data-list="categories" placeholder="Filter categories"><div class="org-list" id="orgList-categories"></div></div>
+        <div class="org-col"><h4>Languages <span class="count" id="orgCountN-languages"></span> <span class="pick-all"><button type="button" class="link" data-all="languages" title="Tick all (or all that match the filter)">Select all</button> · <button type="button" class="link" data-none="languages">Clear</button></span></h4><input type="search" class="org-filter" data-list="languages" placeholder="Filter languages"><div class="org-list" id="orgList-languages"></div></div>
       </div>
       <label class="check"><input id="orgNsfw" type="checkbox"><span>Show adult (NSFW) channels</span></label>
       <label class="field">Guide (XMLTV) address, optional
@@ -241,7 +241,7 @@
         <input id="plEpg" type="text" placeholder="Uses the playlist's own guide if it has one" autocomplete="off">
       </label>
       <div id="plGroupsBox" style="display:none">
-        <div class="org-head"><b>Groups to show</b> <small id="plGroupsN" class="muted"></small></div>
+        <div class="org-head"><b>Groups to show</b> <small id="plGroupsN" class="muted"></small> <span class="pick-all"><button type="button" class="link" id="plGroupsAll" title="Tick all (or all that match the filter)">Select all</button> · <button type="button" class="link" id="plGroupsNone">Clear</button></span></div>
         <p class="muted small">Tick the groups (countries, cities or categories, as the playlist names them) you want. With none ticked, all are shown.</p>
         <input type="search" id="plGroupsFilter" class="org-filter-pl" placeholder="Filter groups…" autocomplete="off">
         <div id="plGroups" class="org-list"></div>

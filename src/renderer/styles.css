@@ -302,3 +302,5 @@ button.g-name:hover { background: var(--panel-2); }
 .ghost.danger { color: #f85149; }
 .catalog.list .health-dot { position: static; flex: none; margin-left: 4px; }
 #healthInterval { margin: 0 4px; padding: 1px 2px; }
+.pick-all { font-weight: normal; font-size: 12px; margin-left: 6px; white-space: nowrap; } .pick-all .link { font-size: 12px; }
+.health-every { margin-left: 24px; font-size: 13px; }

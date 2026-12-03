@@ -1409,6 +1409,26 @@ function renderOrgList(kind) {
   $(`#orgCountN-${kind}`).textContent = orgPick[kind].size ? `${orgPick[kind].size} chosen` : '';
 }
 
+// "Select all" ticks everything listed (only what matches the filter, if one
+// is typed); "Clear" unticks the whole column.
+function orgVisible(kind) {
+  const q = (document.querySelector(`.org-filter[data-list="${kind}"]`).value || '').toLowerCase();
+  let all = orgPick.options[kind] || [];
+  if (kind === 'categories' && orgPick.options.adultCategory && $('#orgNsfw').checked) all = [orgPick.options.adultCategory, ...all];
+  return all.filter(x => !q || x.name.toLowerCase().includes(q) || x.id.toLowerCase() === q);
+}
+document.querySelectorAll('[data-all]').forEach(b => b.addEventListener('click', () => {
+  const kind = b.dataset.all;
+  if (!orgPick.options) return;
+  orgVisible(kind).forEach(x => orgPick[kind].add(x.id));
+  renderOrgList(kind);
+}));
+document.querySelectorAll('[data-none]').forEach(b => b.addEventListener('click', () => {
+  const kind = b.dataset.none;
+  orgPick[kind].clear();
+  if (orgPick.options) renderOrgList(kind);
+}));
+
 async function openOrgDialog() {
   const dlgOrg = $('#orgDialog');
   $('#orgMsg').className = 'progress';
@@ -1467,6 +1487,12 @@ function renderPlGroups() {
   $('#plGroupsN').textContent = plGroups.picked.size ? `${plGroups.picked.size} chosen` : 'all shown';
 }
 $('#plGroupsFilter').addEventListener('input', renderPlGroups);
+$('#plGroupsAll').addEventListener('click', () => {
+  const q = $('#plGroupsFilter').value.trim().toLowerCase();
+  plGroups.list.filter(g => !q || g.name.toLowerCase().includes(q)).forEach(g => plGroups.picked.add(g.name));
+  renderPlGroups();
+});
+$('#plGroupsNone').addEventListener('click', () => { plGroups.picked.clear(); renderPlGroups(); });
 
 async function openPlaylistDialog(existing = null) {
   plEditing = existing;
