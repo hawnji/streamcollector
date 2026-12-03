@@ -119,6 +119,7 @@
         <div class="catalog-bar">
           <div id="iptvStatus" class="status-line">Loading IPTV channels…</div>
           <input id="iptvQuery" type="search" placeholder="Search IPTV channels…" autocomplete="off">
+          <button id="iptvExport" class="ghost small" title="Save the IPTV channels as one M3U playlist for other players">⇩ Export</button>
           <button id="iptvRefresh" class="ghost small" title="Download iptv-org's lists, your playlists and guides again">↻ Refresh</button>
         </div>
         <div id="iptvEmpty" class="iptv-empty" style="display:none">
@@ -197,6 +198,24 @@
         <span class="spacer"></span>
         <button type="button" id="orgCancel" class="ghost">Cancel</button>
         <button type="submit" class="btn">Load channels</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="exportDialog">
+    <form id="exportForm" method="dialog">
+      <h2>Export IPTV playlist</h2>
+      <p class="muted small">Saves one M3U playlist from your IPTV sources for use in other players. Each channel is listed once with its best working address. Dead channels are left out.</p>
+      <label class="check"><input type="radio" name="exportWhich" value="all" checked> <span>All IPTV channels <small id="exportNAll" class="muted"></small></span></label>
+      <label class="check"><input type="radio" name="exportWhich" value="shown"> <span>Only the channels shown now (group and search) <small id="exportNShown" class="muted"></small></span></label>
+      <label class="check"><input type="radio" name="exportWhich" value="favorites"> <span>Only my favorites <small id="exportNFav" class="muted"></small></span></label>
+      <hr>
+      <label class="check"><input type="checkbox" id="exportBackups"> <span>Add backup addresses as extra entries <small class="muted">(marked "backup", same guide ID)</small></span></label>
+      <label class="check"><input type="checkbox" id="exportGuide" checked> <span>Also save a guide (.xml.gz) next to it, with the schedules the app has</span></label>
+      <div id="exportMsg" class="progress"></div>
+      <div class="dialog-actions">
+        <button type="button" id="exportCancel" class="ghost">Cancel</button>
+        <button type="submit" class="btn">Save…</button>
       </div>
     </form>
   </dialog>

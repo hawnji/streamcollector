@@ -130,6 +130,29 @@ util.setFetch(async (url, opts) => {
   assert.equal(m.report(same.key, 1, true), 'ok');
   assert.equal(m.report('iptv:pl:nope', 0, false), null);
 
+  // Export: one entry per channel, best address first, dead left out.
+  m.setHealth({ showDead: true });
+  out = await m.load();
+  const keys = out.channels.map(c => c.key);
+  let ex = m.exportPlaylist({ keys: [...keys, ...out.channels[0].aliases], guideName: 'My.xml.gz' });
+  assert.equal(ex.count, 1, 'dead channel and repeated keys left out');
+  assert.match(ex.m3u, /^#EXTM3U url-tvg="My\.xml\.gz"/);
+  assert.match(ex.m3u, /#EXTINF:-1 tvg-id="Same\.us" tvg-name="Same Channel" group-title="Other",Same Channel\nhttps:\/\/s2\.example\/b\.m3u8\n/);
+  assert.ok(!/gone/.test(ex.m3u));
+  assert.match(ex.guide, /<channel id="Same\.us"><display-name>Same Channel<\/display-name><\/channel>/);
+  ex = m.exportPlaylist({ keys, backups: true });
+  assert.equal(ex.backups, 1);
+  assert.match(ex.m3u, /,Same Channel \(backup 1\)\nhttps:\/\/s1\.example\/a\.m3u8/);
+  assert.ok(!/url-tvg/.test(ex.m3u) && ex.guide === null);
+  m.setHealth({ showDead: false });
+  const { buildM3U, buildXmltv } = require('../src/iptv/export');
+  const one = buildM3U([{ key: 'iptv:pl:x:1', name: 'A, "B"', category: 'News', logo: 'https://l/a.png', streams: [{ url: 'https://h/a.m3u8', userAgent: 'UA/1', referrer: 'https://r/' }] }]);
+  assert.equal(one.text, '#EXTM3U\n#EXTINF:-1 tvg-id="sc.iptv.pl.x.1" tvg-name="A, B" tvg-logo="https://l/a.png" group-title="News",A "B"\n#EXTVLCOPT:http-user-agent=UA/1\n#EXTVLCOPT:http-referrer=https://r/\nhttps://h/a.m3u8\n');
+  const gx = buildXmltv([{ key: 'k', tvgId: 'X.us', name: 'X & Y', programs: [{ title: 'Late <News>', start: Date.UTC(2026, 0, 2, 3, 4, 5), end: Date.UTC(2026, 0, 2, 4, 0, 0) }] }]);
+  assert.match(gx.text, /<programme start="20260102030405 \+0000" stop="20260102040000 \+0000" channel="X\.us"><title>Late &lt;News&gt;<\/title><\/programme>/);
+  const { parseM3U } = require('../src/iptv/m3u');
+  assert.deepEqual(parseM3U(one.text).entries.map(e => [e.name, e.userAgent, e.referrer]), [['A "B"', 'UA/1', 'https://r/']], 'readable by our own importer');
+
   // Groups picked with ⚙.
   const g = await m.playlistGroups('p1');
   assert.deepEqual(g.groups, [{ name: 'Other', count: 3 }]);

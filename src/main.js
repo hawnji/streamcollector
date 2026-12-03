@@ -188,6 +188,21 @@ app.whenReady().then(() => {
   }));
   ipcMain.handle('iptv:updatePlaylist', wrap((_e, id, patch) => ({ playlist: iptv.updatePlaylist(id, patch || {}) })));
   ipcMain.handle('iptv:removePlaylist', wrap((_e, id) => { iptv.removePlaylist(id); return {}; }));
+  ipcMain.handle('iptv:export', wrap(async (e, opts = {}) => {
+    const pick = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender), {
+      title: 'Export IPTV playlist', defaultPath: 'Stream Collector.m3u',
+      filters: [{ name: 'M3U playlist', extensions: ['m3u', 'm3u8'] }],
+    });
+    if (pick.canceled || !pick.filePath) return { canceled: true };
+    const file = pick.filePath;
+    const base = path.basename(file).replace(/\.m3u8?$/i, '');
+    const guideFile = opts.guide ? path.join(path.dirname(file), `${base}.xml.gz`) : null;
+    const out = iptv.exportPlaylist({ keys: Array.isArray(opts.keys) ? opts.keys : [], backups: !!opts.backups, guideName: guideFile ? path.basename(guideFile) : '' });
+    if (!out.count) throw new Error('None of those channels can be exported (dead or without an address).');
+    fs.writeFileSync(file, out.m3u);
+    if (guideFile) fs.writeFileSync(guideFile, require('zlib').gzipSync(Buffer.from(out.guide)));
+    return { file, guideFile, count: out.count, backups: out.backups, programs: out.programs };
+  }));
   ipcMain.handle('iptv:playlistGroups', wrap((_e, id) => iptv.playlistGroups(id)));
   ipcMain.handle('iptv:setHealth', wrap((_e, patch) => ({ health: iptv.setHealth(patch || {}) })));
   ipcMain.handle('iptv:checkHealth', wrap(async (_e, force) => { iptv.checkHealth({ force: !!force }); return { started: true }; }));

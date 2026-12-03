@@ -10,6 +10,7 @@ const { parseM3U } = require('./m3u');
 const { parseXmltv, decodeGuide } = require('./xmltv');
 const { BUILTIN } = require('./builtin');
 const { HealthStore } = require('./health');
+const { buildM3U, buildXmltv } = require('./export');
 const builtinOf = pl => (pl && pl.builtin ? BUILTIN.find(b => b.builtin === pl.builtin) : null);
 
 const ORG_TTL = 24 * 3600 * 1000; // iptv-org updates its lists daily
@@ -535,6 +536,23 @@ class IptvManager {
     const streams = this.allChannels.flatMap(c => c.streams);
     const every = this.settings().health.interval * 3600 * 1000;
     return this.health.run(streams, { force, every, onProgress: p => this.ctx.notify && this.ctx.notify('iptv:health', p) });
+  }
+
+  // One merged playlist (and guide) of the given channels, for other players.
+  // Dead channels and dead addresses are left out.
+  exportPlaylist({ keys = [], backups = false, guideName = '' } = {}) {
+    const seen = new Set();
+    const channels = [];
+    for (const k of keys) {
+      const c = this.byKey.get(k);
+      if (!c || seen.has(c) || (c.health && c.health.status === 'dead')) continue;
+      seen.add(c);
+      channels.push(c);
+    }
+    const isDead = url => this.health.status(url) === 'dead';
+    const m3u = buildM3U(channels, { backups, guideName, isDead });
+    const guide = guideName ? buildXmltv(channels.filter(c => c.streams.some(s => !isDead(s.url)))) : null;
+    return { m3u: m3u.text, count: m3u.count, backups: m3u.backups, guide: guide && guide.text, programs: guide ? guide.programs : 0 };
   }
 
   // Playback in a tile counts as a check too.

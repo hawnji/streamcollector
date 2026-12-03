@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('api', {
   iptvUpdatePlaylist: (id, patch) => ipcRenderer.invoke('iptv:updatePlaylist', id, patch),
   iptvRemovePlaylist: id => ipcRenderer.invoke('iptv:removePlaylist', id),
   iptvResolve: (key, alt) => ipcRenderer.invoke('iptv:resolve', key, alt),
+  iptvExport: opts => ipcRenderer.invoke('iptv:export', opts),
   iptvPlaylistGroups: id => ipcRenderer.invoke('iptv:playlistGroups', id),
   iptvSetHealth: patch => ipcRenderer.invoke('iptv:setHealth', patch),
   iptvCheckHealth: force => ipcRenderer.invoke('iptv:checkHealth', force),

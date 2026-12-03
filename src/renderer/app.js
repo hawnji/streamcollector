@@ -1330,6 +1330,7 @@ function renderIptv() {
     const hay = `${c.name} ${c.category} ${c.sourceName} ${c.country || ''} ${p ? p.title : ''}`.toLowerCase();
     return terms.every(t => hay.includes(t));
   });
+  iptv.visible = list;
   const org = iptv.sources.find(s => s.kind === 'org');
   const needsPick = !iptv.channels.length && org && org.enabled && org.needsFilter;
   $('#iptvEmpty').style.display = needsPick ? '' : 'none';
@@ -1536,6 +1537,36 @@ $('#plFile').addEventListener('click', async () => {
   $('#plMsg').className = 'progress';
   $('#plMsg').textContent = 'Choose a file…';
   finishPlaylist(await api.iptvAddPlaylistFile({ name: $('#plName').value.trim(), epgUrl: $('#plEpg').value.trim() }));
+});
+
+// Export one merged M3U (and guide) for other players.
+const exportable = c => !(c.health && c.health.status === 'dead');
+function exportKeys(which) {
+  const list = which === 'shown' ? iptv.visible || [] : iptv.channels;
+  return list.filter(c => exportable(c) && (which !== 'favorites' || (c.aliases || [c.key]).some(k => state.favorites.has(k)))).map(c => c.key);
+}
+$('#iptvExport').addEventListener('click', () => {
+  if (!iptv.loaded) return;
+  $('#exportNAll').textContent = `(${exportKeys('all').length})`;
+  $('#exportNShown').textContent = `(${exportKeys('shown').length})`;
+  $('#exportNFav').textContent = `(${exportKeys('favorites').length})`;
+  $('#exportMsg').className = 'progress';
+  $('#exportMsg').textContent = '';
+  $('#exportDialog').showModal();
+});
+$('#exportCancel').addEventListener('click', () => $('#exportDialog').close());
+$('#exportForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const which = (document.querySelector('input[name=exportWhich]:checked') || {}).value || 'all';
+  const keys = exportKeys(which);
+  if (!keys.length) { $('#exportMsg').className = 'progress bad'; $('#exportMsg').textContent = 'No channels to export with that choice.'; return; }
+  $('#exportMsg').className = 'progress';
+  $('#exportMsg').textContent = 'Choose where to save…';
+  const res = await api.iptvExport({ keys, backups: $('#exportBackups').checked, guide: $('#exportGuide').checked });
+  if (res.canceled) { $('#exportMsg').textContent = ''; return; }
+  if (!res.ok) { $('#exportMsg').className = 'progress bad'; $('#exportMsg').textContent = res.error; return; }
+  $('#exportDialog').close();
+  toast(`Saved ${res.count} channel${res.count === 1 ? '' : 's'}${res.backups ? ` (+${res.backups} backups)` : ''}${res.guideFile ? `, guide with ${res.programs} programs` : ''}.`);
 });
 
 // Stream health panel.
