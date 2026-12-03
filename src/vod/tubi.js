@@ -1,6 +1,8 @@
 // Tubi on demand: titles listed on Tubi's public category and search pages.
-// Tubi protects its on-demand videos with DRM, which this app can't play, so
-// these titles open on tubitv.com in your browser.
+// Like Plex, a title plays in a page tile showing Tubi's own web player (ads
+// included). Many Tubi titles use DRM (Widevine), which this app's built-in
+// browser doesn't have; those don't start in the tile and open on
+// tubitv.com in your browser instead.
 const { request, extractJsonAfter } = require('../sources/util');
 
 const BASE = 'https://tubitv.com';
@@ -30,8 +32,8 @@ function parseTitles(html) {
         image: img ? (img.startsWith('//') ? `https:${img}` : img) : null,
         imageShape: 'poster',
         type: series ? 'series' : 'movie',
-        playable: false,
-        opensInBrowser: true,
+        playable: true,
+        playsInPage: true,
         webUrl: `${BASE}/${series ? 'series' : 'movies'}/${cleanId}`,
       };
     });
@@ -46,7 +48,7 @@ module.exports = function createTubiVod() {
     id: 'tubi',
     name: 'Tubi',
     canSearch: true,
-    note: 'Tubi titles open on tubitv.com (Tubi uses DRM for on-demand videos).',
+    note: "Tubi titles play in Tubi's own player. Titles protected with DRM can't play in the app and open on tubitv.com instead.",
     async collections() { return COLLECTIONS; },
     async browse(id) { return { items: await fetchPage(`/category/${encodeURIComponent(id)}`), hasMore: false }; },
     async search(q) {
@@ -55,7 +57,7 @@ module.exports = function createTubiVod() {
       return { items: await fetchPage(`/search/${encodeURIComponent(query)}`), hasMore: false };
     },
     async resolve(item) {
-      return { type: 'web', url: item.webUrl, reason: 'Tubi plays its on-demand titles only in its own apps and website' };
+      return item.type === 'series' ? { type: 'page', url: item.webUrl, focus: false } : { type: 'page', url: item.webUrl, drmLikely: true };
     },
   };
 };

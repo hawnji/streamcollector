@@ -23,7 +23,17 @@ const routes = {
   'service-vod.clusters.pluto.tv/v4/vod/categories': () => ({ categories: [{ _id: 'c1', name: 'Drama' }, { _id: 'c2', name: 'Office', plutoOfficeOnly: true }] }),
   'service-vod.clusters.pluto.tv/v4/vod/series/s1/seasons': () => ({ seasons: [{ number: 1, episodes: [{ _id: 'e1', name: 'Pilot', number: 1, season: 1, duration: 1800000 }] }] }),
   'service-media-search.clusters.pluto.tv/v1/search': () => ({ data: [{ id: 'm1', name: 'A Movie', type: 'movie' }, { id: 'ch', name: 'A Channel', type: 'channel' }] }),
-  'watch.plex.tv/on-demand/free-to-watch': () => 'self.__next_f.push([1,"{\\"cast\\":{\\"guid\\":\\"https://watch.plex.tv/movie/the-film\\",\\"title\\":\\"The Film \\\\u0026 Co\\",\\"subtitle\\":\\"2001\\",\\"image\\":{\\"url\\":\\"https://img/f.jpg\\"}},\\"key\\":\\"provider://tv.plex.provider.vod/library/metadata/5d776b59ad5437001f79c6f8\\"} {\\"cast\\":{\\"guid\\":\\"https://watch.plex.tv/show/a-series\\",\\"title\\":\\"A Series\\",\\"subtitle\\":\\"\\",\\"image\\":{\\"url\\":\\"\\"}}}"])',
+  'watch.plex.tv/api/luma': u => {
+    const grid = new URL(decodeURIComponent(u.searchParams.get('url')));
+    const vod = grid.searchParams.get('url');
+    const cursor = grid.searchParams.get('cursor');
+    if (!/sections\/movies\/all\?/.test(vod) || /genre=action/.test(vod)) return { content: [] };
+    return { title: 'All', pagination: cursor === '1' ? { nextUrl: 'x' } : {}, content: [
+      { id: 'tv.plex.provider.vod-5d776b59ad5437001f79c6f8', metricsID: '5d776b59ad5437001f79c6f8', link: { url: '/movie/the-film' }, label: 'The Film & Co', accessibilityLabel: 'The Film & Co (2001)', image: { url: 'https://img/f.jpg' } },
+      { id: 'tv.plex.provider.vod-aaaaaaaaaaaaaaaaaaaaaaaa', metricsID: 'aaaaaaaaaaaaaaaaaaaaaaaa', link: { url: '/show/a-series' }, label: 'A Series', image: {} },
+      { id: 'junk', link: { url: '/person/x' }, label: 'Nobody' },
+    ] };
+  },
   'tubitv.com/category/action': () => '<script>window.__data={"video":{"byId":{"0100001":{"title":"Tubi Film","type":"v","year":1999,"posterarts":["//img/t.jpg"]},"0200002":{"title":"Tubi Show","detailed_type":"series","type":"s"},"x":{"type":"v"}}}};</script>',
 };
 util.setFetch(async url => {
@@ -74,8 +84,12 @@ const ctx = { deviceId: 'dev', sessionId: 'sid', log: () => {}, store: { get: ()
   assert.deepEqual(ps.items.map(i => i.id), ['m1'], 'channels left out of on-demand search');
 
   // Plex: titles from its public pages, played in its web player.
-  const px = await vod.browse('plex', 'free-to-watch', 1);
+  assert.equal((await vod.collections('plex'))[0].name, 'Popular');
+  const px = await vod.browse('plex', 'popular', 1);
   assert.equal(px.items.length, 2);
+  assert.equal(px.hasMore, true);
+  assert.equal(px.items[0].subtitle, '2001');
+  assert.equal((await vod.browse('plex', 'popular', 2)).hasMore, false);
   assert.equal(px.items[0].title, 'The Film & Co');
   const pxr = await vod.resolve(px.items[0]);
   assert.equal(pxr.type, 'page');
@@ -83,14 +97,15 @@ const ctx = { deviceId: 'dev', sessionId: 'sid', log: () => {}, store: { get: ()
   assert.equal((await vod.resolve(px.items[1])).focus, false, 'shows open their page');
   assert.deepEqual((await vod.search('plex', 'film', 1)).items.map(i => i.id), ['the-film']);
 
-  // Tubi: listed, but opens on tubitv.com.
+  // Tubi: plays in Tubi's own player in a tile.
   const tb = await vod.browse('tubi', 'action', 1);
   assert.deepEqual(tb.items.map(i => i.title), ['Tubi Film', 'Tubi Show']);
   assert.equal(tb.items[0].webUrl, 'https://tubitv.com/movies/100001');
   assert.equal(tb.items[0].image, 'https://img/t.jpg');
   assert.equal(tb.items[1].webUrl, 'https://tubitv.com/series/200002');
   const tr = await vod.resolve(tb.items[0]);
-  assert.equal(tr.type, 'web');
+  assert.deepEqual([tr.type, tr.url], ['page', 'https://tubitv.com/movies/100001']);
+  assert.equal((await vod.resolve(tb.items[1])).focus, false, 'series open their page');
 
   console.log('All on-demand tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

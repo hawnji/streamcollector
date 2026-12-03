@@ -4,7 +4,7 @@ A Windows app that puts the free live TV channels from **Pluto TV**, **Tubi** an
 
 - **Live**: every channel in one place, as blocks or as a list (switch with **▦ Blocks / ☰ List** above the channels; the app remembers your choice). Filter by source, category or favorites, and search by channel name, category or what's on now.
 - **What's on**: every channel shows the program on now (and, in the list view, what's next). Pluto TV and Tubi publish schedules for all their channels; Plex's public page only includes schedules for some channels, and added sites have none.
-- **On Demand**: movies and episodes you pick yourself, with a search box and collections for each source. Press **▶ Play** to start a title in a Multiview tile, with a seek bar to pause, skip around or replay it. Series from Pluto TV have an **Episodes** button. See "On Demand sources" below for what plays where.
+- **On Demand**: movies and episodes from every on-demand source in one list, like Live. Tick sources on or off in the sidebar; genres with the same name (Comedy, Horror, Westerns...) are merged across sources, and the search box searches every ticked source. Press **▶ Play** to start a title in a Multiview tile. The number next to a genre is how many sources have it. See "On Demand sources" below for what plays where.
 - **Collection channels**: any Internet Archive collection (Feature Films, Classic TV, cartoons and more) can play back to back like a TV channel. Press 📺 next to a collection, or **📺 Play as a channel** above it. The tile moves to the next video when one ends, ⏭ skips ahead, and the app remembers where each channel was.
 - **IPTV (test tab)**: kept separate from Live and Guide while it's tested. Two kinds of sources:
   - **iptv-org**, a community list of free, publicly available channels from around the world (github.com/iptv-org/iptv). Press ⚙ and pick countries, categories or languages, and only those channels load. Channels on iptv-org's blocklist (removed for copyright/DMCA or adult content) are always left out, closed channels are skipped, and adult (NSFW) channels stay hidden unless you tick the box. With the box ticked, they can be picked as their own **Adult (NSFW)** category and are grouped under it. iptv-org doesn't publish schedules, but you can paste an XMLTV guide address that uses iptv-org channel IDs.
@@ -49,8 +49,8 @@ The app only uses the public, no-login guides that each service's own website us
 |---|---|---|
 | Internet Archive | archive.org's public search and metadata, limited to its film, TV, cartoon, silent film and Prelinger collections (public-domain and freely licensed) | Yes, as plain video files |
 | Pluto TV | Pluto's public on-demand catalog (the same one pluto.tv uses), with search and episodes | Yes, movies and episodes (ads included, as on Pluto) |
-| Plex | The titles on Plex's public "Free to watch" and category pages. Search looks through those pages, so it finds fewer titles than Plex's own search | In Plex's own web player inside the tile (ads included). Shows open their Plex page in the tile so you can pick an episode |
-| Tubi | The titles on Tubi's public category and search pages | No. Tubi protects its on-demand videos with DRM, so these titles say **Opens in browser** and open on tubitv.com |
+| Plex | Plex's free movies by genre, the same lists watch.plex.tv shows visitors who aren't signed in (50 at a time, press Load more). Search looks through Plex's 300 most popular free titles | In Plex's own web player inside the tile (ads included) |
+| Tubi | The titles on Tubi's public category and search pages | In Tubi's own web player inside the tile (ads included), for titles without DRM. Many Tubi titles use DRM (Widevine), which the app's built-in browser doesn't include; those won't start in the tile, so use ↗ to open them on tubitv.com |
 
 Things to know:
 

@@ -1,71 +1,79 @@
-// Plex on demand: titles listed on Plex's public "Free to watch" pages
-// (watch.plex.tv/on-demand). Plex only plays them in its own player, so a
-// title plays in a page tile showing Plex's own watch page (ads included).
+// Plex on demand: Plex's free movies, listed the way watch.plex.tv lists
+// them for visitors who aren't signed in (its "grid" of free titles per
+// genre, 50 at a time). Plex only plays them in its own player, so a title
+// plays in a page tile showing Plex's own watch page (ads included).
 const { request } = require('../sources/util');
 
 const BASE = 'https://watch.plex.tv';
-const COLLECTIONS = [
-  ['free-to-watch', 'Free to Watch'], ['list/trending', 'Trending'], ['list/expiring', 'Leaving Soon'],
-  ['category/action', 'Action'], ['category/animation', 'Animation'], ['category/comedy', 'Comedy'],
-  ['category/crime', 'Crime'], ['category/documentary', 'Documentary'], ['category/drama', 'Drama'],
-  ['category/horror', 'Horror'], ['category/romance', 'Romance'], ['category/sci-fi', 'Sci-Fi'],
-  ['category/thriller', 'Thriller'], ['category/western', 'Western'], ['category/musical', 'Musical'],
-  ['category/en-espanol', 'En Español'],
-].map(([id, name]) => ({ id, name }));
+const LUMA = `${BASE}/api/luma`;
+const PAGE = 50;
+const GENRES = [
+  ['', 'Popular'], ['action', 'Action'], ['animation', 'Animation'], ['comedy', 'Comedy'], ['crime', 'Crime'],
+  ['documentary', 'Documentary'], ['drama', 'Drama'], ['horror', 'Horror'], ['romance', 'Romance'],
+  ['sci-fi', 'Sci-Fi'], ['thriller', 'Thriller'], ['western', 'Western'], ['musical', 'Musical'], ['en-espanol', 'En Español'],
+];
+const COLLECTIONS = GENRES.map(([id, name]) => ({ id: id || 'popular', name }));
 
-const CAST_RE = /"cast":\{"guid":"https:\/\/watch\.plex\.tv\/(movie|show)\/([a-z0-9-]+)","title":"([^"]+)","subtitle":"([^"]*)","image":\{"url":"([^"]*)"/g;
-const decode = s => s.replace(/\\+u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\+\//g, '/');
+function gridUrl(genre, page) {
+  const q = `${genre ? `genre=${encodeURIComponent(genre)}&` : ''}type=99&sort=ratingCount%3Adesc&availabilityType=free&includePricing=1`;
+  const vod = `https://vod.provider.plex.tv/library/sections/movies/all?${q}`;
+  return `https://luma.plex.tv/api/fragment/grid?screen.type=List&url=${encodeURIComponent(vod)}&cursor=${page}&groupID=${genre || 'all'}&indexOffset=${(page - 1) * PAGE}`;
+}
 
-function parseTitles(html) {
-  const text = html.replace(/\\+"/g, '"');
-  const seen = new Map();
-  for (const m of text.matchAll(CAST_RE)) {
-    const slug = m[2];
-    if (seen.has(slug)) continue;
-    const near = text.slice(m.index, m.index + 1200);
-    const key = (near.match(/tv\.plex\.provider\.vod\/library\/metadata\/([0-9a-f]{16,32})/) || [])[1] || null;
-    const type = m[1] === 'show' ? 'series' : 'movie';
-    seen.set(slug, {
-      id: slug,
+// One grid page: {content: [ArtworkTile...], pagination: {nextUrl}}
+function parseGrid(json) {
+  const items = [];
+  for (const t of (json && json.content) || []) {
+    const link = (t.link && t.link.url) || '';
+    const m = link.match(/^\/(movie|show)\/([a-z0-9-]+)/);
+    if (!m || !t.label) continue;
+    const key = t.metricsID || String(t.id || '').replace(/^tv\.plex\.provider\.vod-/, '');
+    const year = ((t.accessibilityLabel || '').match(/\((\d{4})\)\s*$/) || [])[1] || '';
+    items.push({
+      id: m[2],
       source: 'plex',
       sourceName: 'Plex',
-      title: decode(m[3]),
-      subtitle: decode(m[4]),
-      image: decode(m[5]) || null,
+      title: t.label,
+      subtitle: [year, m[1] === 'show' ? 'Series' : null].filter(Boolean).join(' · '),
+      image: (t.image && t.image.url) || null,
       imageShape: 'poster',
-      type,
-      ratingKey: key,
+      type: m[1] === 'show' ? 'series' : 'movie',
+      ratingKey: /^[0-9a-f]{16,32}$/.test(key) ? key : null,
       playable: true,
       playsInPage: true,
-      webUrl: `${BASE}/${m[1]}/${slug}`,
+      webUrl: `${BASE}/${m[1]}/${m[2]}`,
     });
   }
-  return [...seen.values()];
+  return { items, hasMore: !!(json && json.pagination && json.pagination.nextUrl) };
 }
 
 module.exports = function createPlexVod() {
-  const cache = new Map(); // path -> {at, items}
-  async function page(path) {
-    const hit = cache.get(path);
-    if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.items;
-    const html = await (await request(`${BASE}/on-demand/${path}`, { headers: { Accept: 'text/html' }, timeoutMs: 45000 })).text();
-    const items = parseTitles(html);
-    cache.set(path, { at: Date.now(), items });
-    return items;
+  const cache = new Map(); // `${genre}:${page}` -> {at, res}
+  async function page(genre, n) {
+    const k = `${genre}:${n}`;
+    const hit = cache.get(k);
+    if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.res;
+    const res = await request(`${LUMA}?lumaCache=static-when-signed-out&url=${encodeURIComponent(encodeURIComponent(gridUrl(genre, n)))}`, {
+      method: 'POST', headers: { Accept: 'application/json', Origin: BASE, Referer: `${BASE}/on-demand` }, timeoutMs: 30000,
+    });
+    const parsed = parseGrid(await res.json());
+    cache.set(k, { at: Date.now(), res: parsed });
+    return parsed;
   }
+  const genreOf = id => (id === 'popular' ? '' : id);
   return {
     id: 'plex',
     name: 'Plex',
     canSearch: true,
     async collections() { return COLLECTIONS; },
-    async browse(id) { return { items: await page(id), hasMore: false }; },
-    // Plex's search needs its app, so search the titles on its public pages.
-    async search(q) {
+    browse(id, n = 1) { return page(genreOf(id), n); },
+    // Plex's own search needs its app, so search its most popular free titles.
+    async search(q, n = 1) {
       const terms = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
-      if (!terms.length) return { items: [], hasMore: false };
-      const lists = await Promise.all(['free-to-watch', 'category/all', 'list/trending'].map(p => page(p).catch(() => [])));
+      if (!terms.length || n > 1) return { items: [], hasMore: false };
+      const pages = await Promise.all([1, 2, 3, 4, 5, 6].map(p => page('', p).catch(() => ({ items: [] }))));
       const all = new Map();
-      lists.flat().forEach(i => all.set(i.id, i));
+      pages.forEach(r => r.items.forEach(i => all.set(i.id, i)));
       return { items: [...all.values()].filter(i => terms.every(t => i.title.toLowerCase().includes(t))), hasMore: false };
     },
     async resolve(item) {
@@ -79,4 +87,5 @@ module.exports = function createPlexVod() {
   };
 };
 
-module.exports.parseTitles = parseTitles;
+module.exports.parseGrid = parseGrid;
+module.exports.gridUrl = gridUrl;

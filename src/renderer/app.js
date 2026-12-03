@@ -950,73 +950,105 @@ $('#siteForm').addEventListener('submit', async e => {
 });
 
 /* ---------- On Demand ----------
-   Movies and episodes from public catalogs. Internet Archive and Pluto TV
-   play in the app, Plex plays in its own web player inside a tile, and Tubi
-   titles open on tubitv.com (Tubi uses DRM). */
+   Movies and episodes from every on-demand source in one list, like Live.
+   Tick sources on or off; genres with the same name are merged across
+   sources. Internet Archive and Pluto TV play in the app; Plex and Tubi play
+   in their own web players inside the tile. */
 const vod = {
-  providers: [], provider: null, collections: [], collection: null,
-  mode: 'browse', query: '', page: 1, items: [], hasMore: false, loading: false,
-  series: null, saved: null, token: 0,
+  providers: [], enabled: new Set(store.get('vodSources', ['archive', 'pluto', 'plex', 'tubi'])),
+  collections: new Map(), // provider id -> [{id, name}]
+  groups: [], group: null, // merged collections
+  mode: 'browse', query: '', items: [], parts: [], loading: false,
+  series: null, token: 0, errors: [],
 };
+
+// Collections whose names mean the same thing are shown as one.
+const VOD_GENRES = [
+  ['popular', 'Popular', /^(popular|most popular|trending( now)?|feature films|featured|free to watch|recently added|new( releases)?)$/i],
+  ['action', 'Action', /action|adventure/i],
+  ['comedy', 'Comedy', /comed/i],
+  ['drama', 'Drama', /drama/i],
+  ['horror', 'Horror', /horror/i],
+  ['thriller', 'Thrillers', /thrill|suspense|mystery/i],
+  ['scifi', 'Sci-Fi & Fantasy', /sci-?fi|science fiction|fantasy/i],
+  ['crime', 'Crime', /crime/i],
+  ['documentary', 'Documentaries', /documentar/i],
+  ['animation', 'Animation & Cartoons', /animat|cartoon|anime/i],
+  ['kids', 'Kids & Family', /kid|family|children/i],
+  ['classics', 'Classics', /classic|silent|noir/i],
+  ['western', 'Westerns', /western/i],
+  ['romance', 'Romance', /romance|romantic/i],
+  ['reality', 'Reality', /reality/i],
+  ['music', 'Music & Musicals', /music/i],
+  ['spanish', 'En Español', /espa[nñ]ol|latino/i],
+];
 
 async function initVod() {
   if (vod.providers.length) return;
   try { vod.providers = await api.vodProviders(); } catch (e) { $('#vodStatus').textContent = `Could not load: ${e.message}`; return; }
-  const last = store.get('vodProvider', 'archive');
-  selectVodProvider(vod.providers.some(p => p.id === last) ? last : vod.providers[0].id);
+  renderVodSources();
+  await Promise.all(vod.providers.map(async p => {
+    try { vod.collections.set(p.id, await api.vodCollections(p.id)); } catch (e) { vod.collections.set(p.id, []); vod.errors.push(`${p.name}: ${e.message}`); }
+  }));
+  buildVodGroups();
+  selectVodGroup(store.get('vodGroup', 'popular'));
 }
 
-const vodProv = () => vod.providers.find(p => p.id === vod.provider) || {};
+const vodProvById = id => vod.providers.find(p => p.id === id) || {};
 
 function renderVodSources() {
-  $('#vodSources').replaceChildren(...vod.providers.map(p => el('li', {}, el('button', {
-    class: `filter ${p.id === vod.provider ? 'active' : ''}`, onclick: () => selectVodProvider(p.id),
-  }, el('span', {}, p.name)))));
-  $('#vodNote').textContent = vodProv().note || '';
-  $('#vodNote').style.display = vodProv().note ? '' : 'none';
+  $('#vodSources').replaceChildren(...vod.providers.map(p => el('li', {},
+    el('input', { type: 'checkbox', checked: vod.enabled.has(p.id), title: vod.enabled.has(p.id) ? 'Turn off' : 'Turn on', onchange: e => {
+      if (e.target.checked) vod.enabled.add(p.id); else vod.enabled.delete(p.id);
+      store.set('vodSources', [...vod.enabled]);
+      buildVodGroups();
+      if (vod.mode === 'search') vodSearch(vod.query); else selectVodGroup(vod.group);
+    } }),
+    el('span', { class: `dot ${vod.enabled.has(p.id) ? 'ok' : 'off'}` }),
+    el('span', { class: 'name' }, p.name))));
+  const notes = vod.providers.filter(p => vod.enabled.has(p.id) && p.note).map(p => p.note);
+  $('#vodNote').textContent = notes.join(' ');
+  $('#vodNote').style.display = notes.length ? '' : 'none';
 }
 
-async function selectVodProvider(id) {
-  vod.provider = id;
-  store.set('vodProvider', id);
-  vod.collections = [];
-  vod.series = null;
-  vod.collection = null;
-  showChannelButton();
-  renderVodSources();
-  renderVodCollections();
-  $('#vodStatus').textContent = 'Loading collections…';
-  $('#vodGrid').replaceChildren();
-  try { vod.collections = await api.vodCollections(id); } catch (e) {
-    if (vod.provider === id) $('#vodStatus').textContent = `Could not load ${vodProv().name}: ${e.message}`;
-    return;
+// Merge the enabled sources' collections into one list of groups.
+function buildVodGroups() {
+  const groups = new Map();
+  for (const p of vod.providers) {
+    if (!vod.enabled.has(p.id)) continue;
+    for (const c of vod.collections.get(p.id) || []) {
+      const g = VOD_GENRES.find(([, , re]) => re.test(c.name));
+      const key = g ? g[0] : `${p.id}:${c.id}`;
+      if (!groups.has(key)) groups.set(key, { key, name: g ? g[1] : c.name, only: g ? null : p.name, parts: [], order: g ? VOD_GENRES.indexOf(g) : 100 });
+      groups.get(key).parts.push({ source: p.id, collection: c.id, name: c.name });
+    }
   }
-  if (vod.provider !== id) return;
-  renderVodCollections();
-  const q = $('#vodQuery').value.trim();
-  if (q) return vodSearch(q);
-  if (vod.collections[0]) selectVodCollection(vod.collections[0].id);
-  else $('#vodStatus').textContent = 'This source has no collections right now.';
+  vod.groups = [...groups.values()].sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  renderVodGroups();
 }
 
-function renderVodCollections() {
-  const prov = vodProv();
-  $('#vodCollections').replaceChildren(...vod.collections.map(c => el('li', { class: 'vod-coll' },
-    el('button', {
-      class: `filter ${vod.mode === 'browse' && c.id === vod.collection ? 'active' : ''}`,
-      onclick: () => { $('#vodQuery').value = ''; selectVodCollection(c.id); },
-    }, el('span', {}, c.name)),
-    prov.canPlayCollectionAsChannel ? el('button', {
-      class: 'icon-btn', title: `Play ${c.name} back to back as a channel in Multiview`,
-      onclick: () => addCollectionChannel(c),
-    }, '📺') : null)));
+function renderVodGroups() {
+  $('#vodCollections').replaceChildren(...vod.groups.map(g => {
+    const sources = [...new Set(g.parts.map(x => vodProvById(x.source).name))];
+    const channel = g.parts.find(x => vodProvById(x.source).canPlayCollectionAsChannel);
+    return el('li', { class: 'vod-coll' },
+      el('button', {
+        class: `filter ${vod.mode === 'browse' && g.key === vod.group ? 'active' : ''}`,
+        title: `From ${sources.join(', ')}`,
+        onclick: () => { $('#vodQuery').value = ''; selectVodGroup(g.key); },
+      }, el('span', {}, g.name), el('span', { class: 'count' }, g.only ? g.only : String(sources.length))),
+      channel ? el('button', { class: 'icon-btn', title: `Play Internet Archive's ${channel.name} back to back as a channel in Multiview`, onclick: () => addCollectionChannel(channel) }, '📺') : null);
+  }));
 }
 
-function selectVodCollection(id) {
+function selectVodGroup(key) {
+  const g = vod.groups.find(x => x.key === key) || vod.groups[0];
   vod.mode = 'browse';
-  vod.collection = id;
+  vod.group = g ? g.key : null;
   vod.series = null;
-  renderVodCollections();
+  if (g) store.set('vodGroup', g.key);
+  renderVodGroups();
+  vod.parts = g ? g.parts.map(x => ({ ...x, page: 0, hasMore: true, kind: 'browse' })) : [];
   loadVodList(true);
 }
 
@@ -1024,51 +1056,78 @@ function vodSearch(q) {
   vod.mode = 'search';
   vod.query = q;
   vod.series = null;
-  renderVodCollections();
+  renderVodGroups();
+  vod.parts = vod.providers.filter(p => vod.enabled.has(p.id) && p.canSearch).map(p => ({ source: p.id, page: 0, hasMore: true, kind: 'search' }));
   loadVodList(true);
 }
 
+// Ask every source in this view for its next page, then interleave them so
+// one source doesn't fill the whole screen.
 async function loadVodList(reset) {
   const token = ++vod.token;
-  if (reset) { vod.page = 1; vod.items = []; $('#vodGrid').replaceChildren(); }
-  else vod.page++;
+  if (reset) { vod.items = []; vod.errors = []; $('#vodGrid').replaceChildren(); }
   vod.loading = true;
   $('#vodBack').style.display = 'none';
   $('#vodMore').style.display = 'none';
   showChannelButton();
-  const prov = vodProv();
-  const coll = vod.collections.find(c => c.id === vod.collection);
-  $('#vodStatus').textContent = vod.mode === 'search' ? `Searching ${prov.name} for "${vod.query}"…` : `Loading ${coll ? coll.name : ''}…`;
-  let res;
-  try {
-    res = vod.mode === 'search'
-      ? await api.vodSearch(vod.provider, vod.query, vod.page)
-      : await api.vodBrowse(vod.provider, vod.collection, vod.page);
-  } catch (e) {
-    if (token === vod.token) $('#vodStatus').textContent = `Could not load from ${prov.name}: ${e.message}`;
+  const g = vod.groups.find(x => x.key === vod.group);
+  const label = vod.mode === 'search' ? `"${vod.query}"` : g ? g.name : '';
+  if (!vod.parts.length) {
+    $('#vodStatus').textContent = vod.enabled.size ? 'None of the ticked sources have this.' : 'Tick at least one source.';
     vod.loading = false;
     return;
   }
+  $('#vodStatus').textContent = vod.mode === 'search' ? `Searching for ${label}…` : `Loading ${label}…`;
+  const want = vod.parts.filter(x => x.hasMore);
+  const results = await Promise.all(want.map(async part => {
+    part.page++;
+    try {
+      const r = part.kind === 'search'
+        ? await api.vodSearch(part.source, vod.query, part.page)
+        : await api.vodBrowse(part.source, part.collection, part.page);
+      part.hasMore = !!r.hasMore && (r.items || []).length > 0;
+      return r.items || [];
+    } catch (e) {
+      part.hasMore = false;
+      vod.errors.push(`${vodProvById(part.source).name} (${String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')})`);
+      return [];
+    }
+  }));
   if (token !== vod.token) return;
   vod.loading = false;
-  const seen = new Set(vod.items.map(i => i.id));
-  const fresh = (res.items || []).filter(i => !seen.has(i.id));
+  const seen = new Set(vod.items.map(vodKey));
+  const fresh = [];
+  for (let i = 0; results.some(r => i < r.length); i++) {
+    for (const r of results) if (r[i] && !seen.has(vodKey(r[i]))) { seen.add(vodKey(r[i])); fresh.push(r[i]); }
+  }
   vod.items.push(...fresh);
-  vod.hasMore = !!res.hasMore && fresh.length > 0;
-  const n = vod.items.length;
-  $('#vodStatus').textContent = vod.mode === 'search'
-    ? (n ? `${n} result${n === 1 ? '' : 's'} on ${prov.name} for "${vod.query}"` : `Nothing found on ${prov.name} for "${vod.query}".`)
-    : `${n}${vod.hasMore ? '+' : ''} titles in ${coll ? coll.name : 'this collection'}`;
+  const more = vod.parts.some(x => x.hasMore);
+  updateVodStatus();
   const frag = document.createDocumentFragment();
   fresh.forEach(i => frag.append(vodCard(i)));
   $('#vodGrid').append(frag);
-  $('#vodMore').style.display = vod.hasMore ? '' : 'none';
+  $('#vodMore').style.display = more ? '' : 'none';
+}
+
+function updateVodStatus() {
+  const n = vod.items.length;
+  const more = vod.parts.some(x => x.hasMore);
+  const g = vod.groups.find(x => x.key === vod.group);
+  const counts = new Map();
+  vod.items.forEach(i => counts.set(i.sourceName, (counts.get(i.sourceName) || 0) + 1));
+  const by = [...counts.entries()].map(([k, v]) => `${k} ${v}`).join(', ');
+  let text = vod.mode === 'search'
+    ? (n ? `${n} results for "${vod.query}"` : `Nothing found for "${vod.query}".`)
+    : `${n}${more ? '+' : ''} titles in ${g ? g.name : 'this collection'}`;
+  if (n && counts.size > 1) text += ` (${by})`;
+  if (vod.errors.length) text += ` · Couldn't load ${vod.errors.join('; ')}`;
+  $('#vodStatus').textContent = text;
 }
 
 const vodKey = item => `vod:${item.source}:${item.id}`;
 
 function vodCard(item) {
-  const prov = vod.providers.find(p => p.id === item.source) || {};
+  const prov = vodProvById(item.source);
   const art = el('div', { class: `art ${item.imageShape === 'wide' ? 'wide' : 'poster'}` });
   const fallback = () => el('span', { class: 'fallback' }, initials(item.title || '?'));
   if (item.image) {
@@ -1110,13 +1169,13 @@ function playVod(item) {
   showView('watch');
 }
 
-function addCollectionChannel(c) {
-  const key = `vodch:${vod.provider}:${c.id}`;
+function addCollectionChannel(part) {
+  const key = `vodch:${part.source}:${part.collection}`;
   if (!state.watching.some(w => w.key === key)) {
-    state.vodItems.set(key, { key, name: `${c.name} channel`, sourceName: vodProv().name, webUrl: 'https://archive.org', playable: true, vodChannel: { source: vod.provider, collection: c.id } });
+    state.vodItems.set(key, { key, name: `${part.name} channel`, sourceName: vodProvById(part.source).name, webUrl: 'https://archive.org', playable: true, vodChannel: { source: part.source, collection: part.collection } });
     addTile(key, { quiet: true });
     if (!state.watching.some(w => w.key === key)) { state.vodItems.delete(key); return; }
-    toast(`${c.name} is playing back to back. Use ⏭ on the tile to skip.`);
+    toast(`${part.name} is playing back to back. Use ⏭ on the tile to skip.`);
   }
   showView('watch');
 }
@@ -1130,14 +1189,17 @@ function renderVodGrid() {
   });
 }
 
-function showChannelButton() {
-  const on = vodProv().canPlayCollectionAsChannel && vod.mode === 'browse' && !vod.series && vod.collection;
-  $('#vodChannel').style.display = on ? '' : 'none';
+function channelPart() {
+  if (vod.mode !== 'browse' || vod.series) return null;
+  const g = vod.groups.find(x => x.key === vod.group);
+  return g ? g.parts.find(x => vod.enabled.has(x.source) && vodProvById(x.source).canPlayCollectionAsChannel) : null;
 }
-$('#vodChannel').addEventListener('click', () => {
-  const c = vod.collections.find(x => x.id === vod.collection);
-  if (c) addCollectionChannel(c);
-});
+function showChannelButton() {
+  const part = channelPart();
+  $('#vodChannel').style.display = part ? '' : 'none';
+  if (part) $('#vodChannel').title = `Play Internet Archive's ${part.name} back to back, like a TV channel, in Multiview`;
+}
+$('#vodChannel').addEventListener('click', () => { const part = channelPart(); if (part) addCollectionChannel(part); });
 
 async function openSeries(item) {
   const token = ++vod.token;
@@ -1170,17 +1232,16 @@ $('#vodBack').addEventListener('click', () => {
   $('#vodBack').style.display = 'none';
   $('#vodGrid').replaceChildren(...vod.items.map(vodCard));
   showChannelButton();
-  $('#vodMore').style.display = vod.hasMore ? '' : 'none';
-  const coll = vod.collections.find(c => c.id === vod.collection);
-  $('#vodStatus').textContent = vod.mode === 'search' ? `${vod.items.length} results for "${vod.query}"` : `${vod.items.length}${vod.hasMore ? '+' : ''} titles in ${coll ? coll.name : 'this collection'}`;
+  $('#vodMore').style.display = vod.parts.some(x => x.hasMore) ? '' : 'none';
+  updateVodStatus();
 });
 $('#vodMore').addEventListener('click', () => { if (!vod.loading) loadVodList(false); });
 $('#vodSearchForm').addEventListener('submit', e => {
   e.preventDefault();
   const q = $('#vodQuery').value.trim();
-  if (q) vodSearch(q); else if (vod.collection) selectVodCollection(vod.collection);
+  if (q) vodSearch(q); else selectVodGroup(vod.group);
 });
-$('#vodQuery').addEventListener('search', () => { if (!$('#vodQuery').value && vod.mode === 'search' && vod.collection) selectVodCollection(vod.collection); });
+$('#vodQuery').addEventListener('search', () => { if (!$('#vodQuery').value && vod.mode === 'search') selectVodGroup(vod.group); });
 
 /* ---------- IPTV (test tab) ----------
    iptv-org's public channel list (only the countries, categories and
