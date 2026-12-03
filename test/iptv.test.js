@@ -96,6 +96,10 @@ assert.deepEqual(org.filterEntries(index, { countries: ['US'] }).list.map(e => e
 assert.deepEqual(org.filterEntries(index, { countries: ['US'], nsfw: true }).list.map(e => e.id), ['Adult.us', 'News1.us']);
 assert.deepEqual(org.filterEntries(index, { languages: ['fra'] }).list.map(e => e.id), ['Info.fr']);
 assert.deepEqual(org.filterEntries(index, { categories: ['news'], countries: ['FR'] }).list.map(e => e.id), ['Info.fr']);
+assert.deepEqual([index.adultCategory.name, index.adultCategory.count], ['Adult (NSFW)', 1]);
+assert.ok(org.filterEntries(index, { categories: [org.ADULT] }).needsFilter, 'adult category ignored unless adult channels are allowed');
+assert.deepEqual(org.filterEntries(index, { categories: [org.ADULT], nsfw: true }).list.map(e => e.id), ['Adult.us']);
+assert.deepEqual(org.filterEntries(index, { categories: ['news', org.ADULT], nsfw: true }).list.map(e => e.id), ['Adult.us', 'Info.fr', 'News1.us']);
 
 // --- Manager (playlists, guides, headers) ---
 const guideXml = xml;
@@ -127,7 +131,12 @@ util.setFetch(async url => {
   assert.equal(r.channels.length, 0);
   const opts = await m.orgOptions();
   assert.deepEqual(opts.countries.map(c => c.name), ['🇫🇷 France', '🇺🇸 United States']);
-  m.setOrg({ countries: ['US'] });
+  m.setOrg({ categories: [org.ADULT], nsfw: true });
+  r = await m.load();
+  assert.deepEqual(r.channels.map(c => [c.name, c.category]), [['Adult', 'Adult (NSFW)']]);
+  m.setOrg({ nsfw: false });
+  assert.equal((await m.load()).sources[0].needsFilter, true);
+  m.setOrg({ countries: ['US'], categories: [] });
   assert.throws(() => m.setOrg({ epgUrl: 'file:///etc/passwd' }));
 
   await assert.rejects(m.addPlaylist({ url: 'https://lists.example/missing.m3u' }));

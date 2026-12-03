@@ -81,8 +81,9 @@ function buildIndex(d, now = Date.now()) {
   }).sort((a, b) => a.name.localeCompare(b.name));
 
   const used = { countries: new Map(), categories: new Map(), languages: new Map() };
+  let adultCount = 0;
   for (const e of entries) {
-    if (e.nsfw) continue; // counts shown for the default (adult channels hidden)
+    if (e.nsfw) { adultCount++; continue; } // counts shown for the default (adult channels hidden)
     used.countries.set(e.country, (used.countries.get(e.country) || 0) + 1);
     e.categories.forEach(c => used.categories.set(c, (used.categories.get(c) || 0) + 1));
     e.languages.forEach(l => used.languages.set(l, (used.languages.get(l) || 0) + 1));
@@ -95,24 +96,30 @@ function buildIndex(d, now = Date.now()) {
     countries: pick(d.countries, 'code', used.countries, x => `${x.flag ? `${x.flag} ` : ''}${x.name}`),
     categories: pick(d.categories, 'id', used.categories, x => x.name),
     languages: pick(d.languages, 'code', used.languages, x => x.name),
+    adultCategory: { id: ADULT, name: ADULT_NAME, count: adultCount, adult: true },
     blockedCount: blocked.size,
   };
 }
 
 const MAX_CHANNELS = 3000;
+// Adult channels are grouped under this pseudo category (only offered and
+// loaded when "Show adult (NSFW) channels" is ticked).
+const ADULT = 'adult-nsfw';
+const ADULT_NAME = 'Adult (NSFW)';
 
 // Channels matching the user's filters. With no filter chosen, nothing loads.
 function filterEntries(index, f = {}) {
   const countries = new Set(f.countries || []);
   const categories = new Set(f.categories || []);
   const languages = new Set(f.languages || []);
+  if (!f.nsfw) categories.delete(ADULT);
   if (!countries.size && !categories.size && !languages.size) return { list: [], needsFilter: true };
   const list = index.entries.filter(e =>
     (f.nsfw || !e.nsfw) &&
     (!countries.size || countries.has(e.country)) &&
-    (!categories.size || e.categories.some(c => categories.has(c))) &&
+    (!categories.size || e.categories.some(c => categories.has(c)) || (e.nsfw && categories.has(ADULT))) &&
     (!languages.size || e.languages.some(l => languages.has(l))));
   return { list: list.slice(0, MAX_CHANNELS), total: list.length, capped: list.length > MAX_CHANNELS };
 }
 
-module.exports = { fetchApi, buildIndex, filterEntries, MAX_CHANNELS };
+module.exports = { fetchApi, buildIndex, filterEntries, MAX_CHANNELS, ADULT, ADULT_NAME };

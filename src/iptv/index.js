@@ -70,6 +70,7 @@ class IptvManager {
     const s = this.settings().org;
     return {
       countries: index.countries, categories: index.categories, languages: index.languages,
+      adultCategory: index.adultCategory || null,
       filters: s, updated: this.indexUpdated, channelCount: index.entries.length, blockedCount: index.blockedCount,
     };
   }
@@ -96,7 +97,8 @@ class IptvManager {
     const s = this.settings().org;
     if (!s.enabled) return { channels: [], status: { id: 'org', name: 'iptv-org', ok: true, count: 0, off: true } };
     // Nothing chosen yet: don't download iptv-org's lists at all.
-    if (!(s.countries.length || s.categories.length || s.languages.length)) {
+    const cats = s.nsfw ? s.categories : s.categories.filter(c => c !== org.ADULT);
+    if (!(s.countries.length || cats.length || s.languages.length)) {
       return { channels: [], status: { id: 'org', name: 'iptv-org', ok: true, count: 0, needsFilter: true } };
     }
     const index = await this.loadIndex(force);
@@ -109,7 +111,7 @@ class IptvManager {
       source: 'iptv-org',
       sourceName: 'iptv-org',
       name: e.name,
-      category: catName.get(e.categories[0]) || (e.categories[0] ? titleCase(e.categories[0]) : 'Other'),
+      category: e.nsfw ? org.ADULT_NAME : catName.get(e.categories[0]) || (e.categories[0] ? titleCase(e.categories[0]) : 'Other'),
       country: countryName.get(e.country) || e.country,
       logo: e.logo,
       tvgId: e.id,

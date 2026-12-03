@@ -1310,7 +1310,10 @@ const orgPick = { countries: new Set(), categories: new Set(), languages: new Se
 function renderOrgList(kind) {
   const box = $(`#orgList-${kind}`);
   const q = (document.querySelector(`.org-filter[data-list="${kind}"]`).value || '').toLowerCase();
-  const items = (orgPick.options[kind] || []).filter(x => !q || x.name.toLowerCase().includes(q) || x.id.toLowerCase() === q);
+  let all = orgPick.options[kind] || [];
+  // "Adult (NSFW)" is only offered while adult channels are allowed.
+  if (kind === 'categories' && orgPick.options.adultCategory && $('#orgNsfw').checked) all = [orgPick.options.adultCategory, ...all];
+  const items = all.filter(x => !q || x.name.toLowerCase().includes(q) || x.id.toLowerCase() === q);
   // Picked ones first, so they're easy to see and untick.
   items.sort((a, b) => orgPick[kind].has(b.id) - orgPick[kind].has(a.id));
   box.replaceChildren(...items.map(x => {
@@ -1338,11 +1341,17 @@ async function openOrgDialog() {
   orgPick.options = res;
   for (const k of ['countries', 'categories', 'languages']) { orgPick[k] = new Set(res.filters[k] || []); renderOrgList(k); }
   $('#orgNsfw').checked = !!res.filters.nsfw;
+  renderOrgList('categories');
   $('#orgEpg').value = res.filters.epgUrl || '';
   $('#orgUpdated').textContent = `${res.channelCount} channels with streams, ${res.blockedCount} blocked channels left out. List from ${new Date(res.updated).toLocaleString()}.`;
   $('#orgMsg').textContent = '';
 }
 document.querySelectorAll('.org-filter').forEach(i => i.addEventListener('input', () => orgPick.options && renderOrgList(i.dataset.list)));
+$('#orgNsfw').addEventListener('change', e => {
+  if (!orgPick.options) return;
+  if (!e.target.checked && orgPick.options.adultCategory) orgPick.categories.delete(orgPick.options.adultCategory.id);
+  renderOrgList('categories');
+});
 $('#orgCancel').addEventListener('click', () => $('#orgDialog').close());
 $('#orgClear').addEventListener('click', () => {
   if (!orgPick.options) return;
