@@ -8,11 +8,12 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node test/adapters.test.js && node test/scan.test.js && node test/vod.test.js && node test/iptv.test.js && node test/health.test.js",
+    "test": "node test/adapters.test.js && node test/scan.test.js && node test/vod.test.js && node test/iptv.test.js && node test/health.test.js && node test/adblock.test.js",
     "dist": "electron-builder --win portable nsis",
     "dist:zip": "electron-builder --win zip"
   },
   "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3",
     "electron-updater": "^6.3.9",
     "hls.js": "1.5.20"
   },

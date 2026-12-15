@@ -19,6 +19,7 @@
     </nav>
     <input id="search" type="search" placeholder="Search channels, shows, categories…" autocomplete="off">
     <button id="updateBtn" class="update-btn" style="display:none"></button>
+    <button id="adblockBtn" class="ghost" title="Ad blocker">🛡 Ad blocker</button>
     <button id="refresh" class="ghost" title="Reload channel lists from every source">↻ Refresh</button>
   </header>
 
@@ -251,6 +252,21 @@
         <button type="button" id="plRemove" class="ghost danger" style="display:none;margin-right:auto">Remove playlist</button>
         <button type="button" id="plCancel" class="ghost">Cancel</button>
         <button type="submit" id="plSave" class="btn">Add</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="adDialog">
+    <form id="adForm" method="dialog">
+      <h2>Ad blocker</h2>
+      <p class="muted small">Blocks ads, trackers and pop-ups in tiles that show a web page (Plex and Tubi's own players, and pages from My sites). It uses the same filter lists as uBlock Origin: uBlock filters, EasyList, EasyPrivacy and Peter Lowe's list.</p>
+      <label class="check"><input id="adEnabled" type="checkbox"> <span><b>Block ads and trackers</b></span></label>
+      <div id="adServices" class="ad-services"></div>
+      <p class="muted small">Pluto TV, Tubi and Plex put their ads into the video itself on their servers, so no blocker can remove those. If a Plex or Tubi tile stops playing, turn blocking off for that service here. Channels that play directly in the app (Live, IPTV, Pluto TV, Internet Archive) have no web page, so the blocker isn't needed there.</p>
+      <p id="adInfo" class="muted small"></p>
+      <div class="dialog-actions">
+        <button type="button" id="adUpdate" class="ghost" style="margin-right:auto">Update filter lists</button>
+        <button type="submit" class="btn">Done</button>
       </div>
     </form>
   </dialog>

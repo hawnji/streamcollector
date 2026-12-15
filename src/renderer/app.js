@@ -357,6 +357,7 @@ function overlay(w, content) {
 
 function showFallback(w, reason) {
   const c = channelFor(w.key);
+  const blockedBy = w.webview && adblockActiveFor(w.pageUrl);
   // Hand the sound to a tile that is actually playing.
   if (!w.muted && !anyAudible(w)) {
     const other = state.watching.find(x => x !== w && x.ready);
@@ -366,6 +367,7 @@ function showFallback(w, reason) {
   overlay(w, [
     el('div', {}, el('b', {}, c ? c.name : 'Channel')),
     el('div', { class: 'msg' }, `${reason || 'This stream could not play in the app.'}${c && c.webUrl ? " You can still try the service's own website." : ''}`),
+    blockedBy ? el('div', { class: 'msg small' }, `The ad blocker is on for ${blockedBy.name}. If this keeps happening, turn it off for ${blockedBy.name} under 🛡 Ad blocker.`) : null,
     el('div', { class: 'row' },
       c && c.webUrl ? el('button', { class: 'btn', onclick: () => api.openExternal(c.webUrl) }, 'Open in browser ↗') : null,
       el('button', { class: 'btn secondary', onclick: () => { w.rescanned = false; w.alt = 0; startPlayback(w); } }, 'Retry')),
@@ -584,6 +586,7 @@ const focusScript = (on, failText = '') => `(() => {
 function destroyPage(w) {
   if (w.pageTimer) { clearInterval(w.pageTimer); w.pageTimer = null; }
   if (w.webview) { w.webview.remove(); w.webview = null; }
+  w.pageUrl = null;
   w.pageReady = false;
   w.video.style.display = '';
   if (w.pageBtn) w.pageBtn.style.display = 'none';
@@ -595,6 +598,7 @@ function startPage(w, url, gen, focus = true) {
   wv.setAttribute('src', url);
   wv.className = 'page-view';
   w.webview = wv;
+  w.pageUrl = url;
   w.pageFocus = focus;
   w.pageBtn.title = focus ? 'Show the whole page (to use its controls)' : 'Show only the video';
   w.video.style.display = 'none';
@@ -1680,3 +1684,72 @@ updateWatchUi();
 renderSites();
 loadCatalog(false);
 loadIptv(false); // quietly, so saved IPTV tiles come back
+
+/* ---------- Ad blocker ---------- */
+let adblock = null;
+const AD_SERVICE_HOSTS = { plex: ['plex.tv', 'plex.direct', 'plex.com'], tubi: ['tubitv.com', 'tubi.tv', 'tubi.video'] };
+function adServiceFor(url) {
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch (_) {}
+  for (const [id, hosts] of Object.entries(AD_SERVICE_HOSTS)) if (hosts.some(h => host === h || host.endsWith('.' + h))) return id;
+  return 'sites';
+}
+// The service whose ad blocking applies to this page, if it is on.
+function adblockActiveFor(url) {
+  if (!adblock || !adblock.enabled || !adblock.ready || !url) return null;
+  const id = adServiceFor(url);
+  if (!adblock.services[id]) return null;
+  const s = adblock.serviceList.find(x => x.id === id);
+  return { id, name: id === 'sites' ? 'web pages' : (s ? s.name : id) };
+}
+function ago(t) {
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h} hour${h === 1 ? '' : 's'} ago` : `${Math.round(h / 24)} days ago`;
+}
+function renderAdblock() {
+  const st = adblock;
+  if (!st) return;
+  const btn = $('#adblockBtn');
+  btn.classList.toggle('off', !st.enabled);
+  btn.title = st.enabled ? `Ad blocker is on${st.blocked.total ? ` (${st.blocked.total.toLocaleString()} blocked this session)` : ''}` : 'Ad blocker is off';
+  $('#adEnabled').checked = st.enabled;
+  const box = $('#adServices');
+  box.classList.toggle('off', !st.enabled);
+  box.replaceChildren(...st.serviceList.map(s => el('label', { class: 'check' },
+    el('input', { type: 'checkbox', 'data-svc': s.id, checked: st.services[s.id], disabled: !st.enabled,
+      onchange: e => setAdblock({ services: { [s.id]: e.target.checked } }) }),
+    el('span', {}, s.name, st.blocked[s.id] ? el('small', { class: 'muted' }, `  ${st.blocked[s.id].toLocaleString()} blocked`) : null))));
+  let info;
+  if (st.updating) info = st.ready ? 'Updating the filter lists…' : 'Downloading the filter lists…';
+  else if (st.error) info = st.error;
+  else if (st.ready) info = `Filter lists updated ${ago(st.updated)}. They refresh once a day.`;
+  else info = st.enabled ? 'The filter lists haven\'t been downloaded yet.' : '';
+  if (st.ready && st.blocked.total) info += ` Blocked this session: ${st.blocked.total.toLocaleString()}.`;
+  $('#adInfo').textContent = info;
+  $('#adUpdate').disabled = st.updating;
+}
+async function setAdblock(patch) {
+  const before = adblock;
+  adblock = await api.adblockSet(patch);
+  renderAdblock();
+  // Reload open web-page tiles whose blocking changed, so it applies now.
+  for (const w of state.watching) {
+    if (!w.webview || !w.pageUrl) continue;
+    const id = adServiceFor(w.pageUrl);
+    const was = before && before.enabled && before.services[id];
+    const now = adblock.enabled && adblock.services[id];
+    if (!!was !== !!now) { try { w.webview.reload(); } catch (_) {} }
+  }
+}
+$('#adblockBtn').addEventListener('click', async () => {
+  try { adblock = await api.adblockStatus(); } catch (_) {}
+  renderAdblock();
+  $('#adDialog').showModal();
+});
+$('#adEnabled').addEventListener('change', e => setAdblock({ enabled: e.target.checked }));
+$('#adUpdate').addEventListener('click', () => { api.adblockUpdate(); });
+api.onAdblockStatus(st => { adblock = st; renderAdblock(); });
+api.adblockStatus().then(st => { adblock = st; renderAdblock(); }).catch(() => {});

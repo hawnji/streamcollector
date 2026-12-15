@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, net, session, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, net, session, dialog, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -8,6 +8,7 @@ const { VodRegistry } = require('./vod');
 const { IptvManager } = require('./iptv');
 const { decodeGuide } = require('./iptv/xmltv');
 const { setupUpdates } = require('./updater');
+const { createAdBlocker } = require('./adblock');
 
 function jsonFile(file) {
   return {
@@ -208,6 +209,23 @@ app.whenReady().then(() => {
   ipcMain.handle('iptv:checkHealth', wrap(async (_e, force) => { iptv.checkHealth({ force: !!force }); return { started: true }; }));
   ipcMain.handle('iptv:report', (_e, key, alt, ok, error) => iptv.report(key, Number(alt) || 0, !!ok, error));
   ipcMain.handle('iptv:resolve', (_e, key, alt) => iptv.resolve(key, Number(alt) || 0));
+
+  // Ad blocker for page tiles (uBlock Origin's filter lists).
+  const adblock = createAdBlocker({
+    lib: require('@ghostery/adblocker-electron'),
+    session: session.fromPartition('persist:pages'),
+    ipcMain,
+    webContents,
+    fetch: url => net.fetch(url),
+    store,
+    dataDir,
+    log: (...a) => console.log('[adblock]', ...a),
+  });
+  adblock.start();
+  adblock.onChange(st => { if (win && !win.isDestroyed()) win.webContents.send('adblock:status', st); });
+  ipcMain.handle('adblock:status', () => adblock.status());
+  ipcMain.handle('adblock:set', (_e, patch) => adblock.set(patch || {}));
+  ipcMain.handle('adblock:update', () => adblock.update(true));
 
   setupUpdates(() => win, (...a) => console.log('[update]', ...a));
 
