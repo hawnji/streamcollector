@@ -77,6 +77,12 @@ Under **My sites** in the sidebar, click **＋ Add a site** and paste the addres
 
 Only add sites that are allowed to show what they stream. Streams behind a login or DRM can't be added.
 
+## Ad blocker
+
+Press **🛡 Ad blocker** at the top. It blocks ads, trackers and pop-ups in tiles that show a web page (Plex's and Tubi's own players, and pages from My sites), using the same filter lists as uBlock Origin (uBlock filters, EasyList, EasyPrivacy, Peter Lowe's list) through Ghostery's ad-blocking engine. The lists download on first use and refresh once a day.
+
+You can turn it off completely, or only for Plex, Tubi or My sites. Pluto TV, Tubi and Plex put their ads into the video on their servers, so those ads can't be removed by any blocker. If a Plex or Tubi tile stops playing, turn blocking off for that service.
+
 ## Adding more sources later
 
 Sources are small plug-in files. In the app, click **Add more sources…** in the sidebar. That opens the plug-in folder (`%APPDATA%\Stream Collector\sources`). Copy `examples\example-source.js` there, edit it, and restart the app. The comments in that file explain the two functions a source needs (`listChannels` and `resolveStream`).

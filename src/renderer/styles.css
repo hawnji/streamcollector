@@ -304,3 +304,8 @@ button.g-name:hover { background: var(--panel-2); }
 #healthInterval { margin: 0 4px; padding: 1px 2px; }
 .pick-all { font-weight: normal; font-size: 12px; margin-left: 6px; white-space: nowrap; } .pick-all .link { font-size: 12px; }
 .health-every { margin-left: 24px; font-size: 13px; }
+
+/* Ad blocker dialog */
+.ad-services { margin: 2px 0 8px 26px; }
+.ad-services.off { opacity: .5; }
+#adblockBtn.off { opacity: .6; }
