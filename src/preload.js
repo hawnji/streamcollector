@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   finderStart: url => ipcRenderer.invoke('finder:start', url),
+  finderRescan: id => ipcRenderer.invoke('finder:rescan', id),
   finderAdd: (id, list) => ipcRenderer.send('finder:add', id, list),
   finderStop: id => ipcRenderer.send('finder:stop', id),
   onFinderItems: fn => { ipcRenderer.on('finder:items', (_e, id, items) => fn(id, items)); },

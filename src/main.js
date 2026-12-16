@@ -8,7 +8,7 @@ const { VodRegistry } = require('./vod');
 const { IptvManager } = require('./iptv');
 const { decodeGuide } = require('./iptv/xmltv');
 const { setupUpdates } = require('./updater');
-const { createFinder, webAddress, format } = require('./scan/finder');
+const { createFinder, webAddress, format, collectFrame } = require('./scan/finder');
 
 function jsonFile(file) {
   return {
@@ -103,8 +103,10 @@ let finder;
 function stopFinder() {
   if (!finder) return;
   const { scan, ses } = finder;
+  clearInterval(finder.timer);
   finder = null;
   scan.close();
+  ses.webRequest.onBeforeRequest(null);
   ses.webRequest.onHeadersReceived(null);
   ses.clearStorageData().catch(() => {});
 }
@@ -117,10 +119,15 @@ ipcMain.handle('finder:start', (event, value) => {
   ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
   ses.on('will-download', e => e.preventDefault());
+  const sender = event.sender;
   const scan = createFinder((url, opts) => ses.fetch(url, opts), items => {
-    if (!event.sender.isDestroyed()) event.sender.send('finder:items', partition, items);
+    if (!sender.isDestroyed()) sender.send('finder:items', partition, items);
   });
   finder = { partition, ses, scan };
+  ses.webRequest.onBeforeRequest((d, cb) => {
+    cb({});
+    if (d.method === 'GET' && /\.m3u8(?:[/?#]|$)/i.test(d.url)) scan.add(d.url);
+  });
   ses.webRequest.onHeadersReceived((d, cb) => {
     cb({});
     if (d.statusCode < 200 || d.statusCode >= 300) return;
@@ -134,6 +141,12 @@ ipcMain.on('finder:add', (e, partition, list) => {
   for (const row of list.slice(0, 60)) {
     if (typeof row?.url === 'string') finder.scan.add(row.url, '', String(row.label || '').slice(0, 100));
   }
+});
+ipcMain.handle('finder:rescan', async (e, partition) => {
+  const current = finder;
+  if (!current?.collect || e.sender !== win.webContents || current.partition !== partition) return false;
+  current.scan.retryUnverified();
+  return current.collect();
 });
 ipcMain.on('finder:stop', (e, partition) => {
   if (finder?.partition === partition && e.sender === win.webContents) stopFinder();
@@ -156,6 +169,28 @@ app.on('web-contents-created', (_e, contents) => {
   contents.on('did-attach-webview', (_ev, guest) => {
     guest.setWindowOpenHandler(() => ({ action: 'deny' }));
     if (guest.session === finder?.ses) {
+      const current = finder;
+      const pending = new Map();
+      const collect = current.collect = async () => {
+        if (finder !== current || guest.isDestroyed()) return false;
+        let timeout;
+        try {
+          const scans = guest.mainFrame.framesInSubtree.map(frame => {
+            if (!pending.has(frame)) {
+              pending.set(frame, collectFrame(frame, current.scan).finally(() => pending.delete(frame)));
+            }
+            return pending.get(frame);
+          });
+          return await Promise.race([
+            Promise.all(scans).then(() => true),
+            new Promise(resolve => { timeout = setTimeout(() => resolve(false), 5000); }),
+          ]);
+        } catch (_) { return false; }
+        finally { clearTimeout(timeout); }
+      };
+      guest.on('dom-ready', collect);
+      current.timer = setInterval(collect, 2000);
+      guest.once('destroyed', () => clearInterval(current.timer));
       guest.setAudioMuted(true);
       guest.on('will-navigate', (e, url) => { if (!webAddress(url)) e.preventDefault(); });
       guest.on('will-prevent-unload', e => e.preventDefault());

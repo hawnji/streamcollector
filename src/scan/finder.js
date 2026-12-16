@@ -11,10 +11,43 @@ function webAddress(value, base) {
 function format(url, mime = '') {
   const u = new URL(url);
   if (AD_HOSTS.test(u.hostname)) return;
-  if (/mpegurl/i.test(mime) || /\.m3u8$/i.test(u.pathname)) return 'HLS';
+  if (/mpegurl/i.test(mime) || /\.m3u8(?:$|\/)/i.test(u.pathname) ||
+      /[?&](?:format|type|ext)=(?:hls|m3u8)(?:&|$)/i.test(u.search)) return 'HLS';
   if (/\.(m4s|ts|cmfv|cmfa|m4a)$|\/(init|segment|chunk|frag)[-_.\d]*\.mp4$/i.test(u.pathname)) return;
   if (/^video\/webm/i.test(mime) || /\.webm$/i.test(u.pathname)) return 'WebM';
   if (/^video\/mp4/i.test(mime) || /\.mp4$/i.test(u.pathname)) return 'MP4';
+  if (/^video\/(?:quicktime|ogg|x-m4v|unknown)\b/i.test(mime) || /\.(mov|ogv|m4v)$/i.test(u.pathname)) return 'Video';
+}
+
+// Runs separately in each frame, including third-party embedded players.
+function frameSources() {
+  const list = [];
+  for (const v of document.querySelectorAll('video')) {
+    const label = v.title || v.getAttribute('aria-label') || '';
+    for (const s of [v, ...v.querySelectorAll('source')]) {
+      const url = s.currentSrc || s.src;
+      if (/^https?:/i.test(url)) list.push({ url, label, mime: s.type || 'video/unknown' });
+      if (list.length >= 60) return list;
+    }
+  }
+  // Cached and worker-served playlists may only appear in Resource Timing.
+  for (const entry of performance.getEntriesByType('resource').slice(-300)) {
+    if (/\.m3u8(?:[/?#]|$)|\.webm(?:[?#]|$)|\.mp4(?:[?#]|$)/i.test(entry.name)) {
+      list.push({ url: entry.name });
+      if (list.length >= 60) break;
+    }
+  }
+  return list;
+}
+
+async function collectFrame(frame, scan) {
+  try {
+    const rows = await frame.executeJavaScript('(' + frameSources.toString() + ')()');
+    if (!Array.isArray(rows)) return;
+    for (const row of rows.slice(0, 60)) {
+      if (typeof row?.url === 'string') scan.add(row.url, String(row.mime || ''), String(row.label || '').slice(0, 100));
+    }
+  } catch (_) { /* The frame may have navigated or been removed. */ }
 }
 
 function parseManifest(text, base) {
@@ -112,6 +145,15 @@ function createFinder(fetch, publish) {
     update();
     if (item.type === 'hls') { queue.push(item); next(); }
   }
-  return { add, close() { closed = true; for (const c of active) c.abort(); } };
+  function retryUnverified() {
+    for (const item of items.values()) {
+      if (item.kind !== 'Unverified' || children.has(item.url)) continue;
+      item.kind = 'Checking…';
+      queue.push(item);
+      next();
+    }
+    update();
+  }
+  return { add, retryUnverified, close() { closed = true; for (const c of active) c.abort(); } };
 }
-module.exports = { createFinder, webAddress, format, parseManifest };
+module.exports = { createFinder, webAddress, format, parseManifest, collectFrame };

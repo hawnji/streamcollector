@@ -75,6 +75,8 @@ Use **Preview** to check a result, select one or more videos, then choose **Add 
 
 HLS playlists show one result with the available resolutions when the playlist lists them. **Auto** adapts to the tile size and connection. You can also change quality on the tile. Separate MP4 and WebM addresses appear individually.
 
+Video Finder checks embedded frames as well as the main page. Press **↻ Rescan** after playback starts to check again without reloading the page or clearing your selections. If a video plays but no direct link appears, click **＋ Add page as tile**. This reopens the page in Multiview using its own player. You may need to select the video or press Play again.
+
 Detection is best effort. Some ads or video fragments may appear. Videos that require a login, DRM or the original player may fail outside the page. If a link expires, use **Scan again** on the failed tile to find a fresh link.
 
 ## Adding your own sites (with automatic rescan)
@@ -117,4 +119,6 @@ Code layout:
 
 Download the Windows installer or portable executable from [GitHub Releases](https://github.com/hawnji/streamcollector/releases/latest).
 
-Pull requests and pushes to `main` run the tests. A change to the version in `package.json` on `main` publishes a full release with both executables and the updater files. Keep `package-lock.json` in sync. To retry an unpublished version, run **Actions → Release Windows app → Run workflow** on `main`. The workflow does not upload separate Actions artifacts.
+Pull requests and pushes to `main` run the tests. To release a version, update `package.json` and `package-lock.json` together and include patch notes in `release-notes/v<version>.md` (for example, [v1.6.1](release-notes/v1.6.1.md)). The workflow requires a nonempty notes file and publishes its contents on the GitHub release page alongside both executables and the updater files.
+
+To retry an unpublished version, run **Actions → Release Windows app → Run workflow** on `main`. The workflow does not upload separate Actions artifacts.

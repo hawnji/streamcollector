@@ -179,7 +179,11 @@
         </div>
       </div>
       <div class="finder-side">
-        <header><b id="finderCount" aria-live="polite"></b><button id="finderAll" class="ghost small">Select all</button></header>
+        <header><b id="finderCount" aria-live="polite"></b>
+          <button id="finderRescan" class="ghost small" title="Check this page again without reloading">↻ Rescan</button>
+          <button id="finderAll" class="ghost small">Select all</button>
+        </header>
+        <button id="finderPageTile" class="btn secondary" hidden title="Reopen this page in Multiview using the site's own player">＋ Add page as tile</button>
         <div id="finderList"></div>
       </div>
     </div>

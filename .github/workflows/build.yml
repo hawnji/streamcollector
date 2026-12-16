@@ -38,6 +38,11 @@ jobs:
           version=$(node -p "require('./package.json').version")
           previous=$(git show HEAD^:package.json | node -p "JSON.parse(require('fs').readFileSync(0)).version")
           if [[ "$version" != "$previous" || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            notes="release-notes/v$version.md"
+            if ! grep -q '[^[:space:]]' "$notes"; then
+              echo "::error::Add patch notes to $notes before releasing."
+              exit 1
+            fi
             echo "tag=v$version" >> "$GITHUB_OUTPUT"
           fi
 
@@ -58,4 +63,4 @@ jobs:
             test -s "$file" || { echo "Missing $file"; exit 1; }
           done
           gh release create "$TAG" "$setup" "$portable" "$setup.blockmap" dist/latest.yml \
-            --target "$GITHUB_SHA" --title "Stream Collector $TAG" --generate-notes
+            --target "$GITHUB_SHA" --title "Stream Collector $TAG" --notes-file "release-notes/$TAG.md"

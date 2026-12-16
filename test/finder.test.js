@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const { webAddress, format, parseManifest, createFinder } = require('../src/scan/finder');
+const { webAddress, format, parseManifest, createFinder, collectFrame } = require('../src/scan/finder');
 
 const base = 'https://cdn.example/live/';
 const master = '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="audio.m3u8"\n' +
@@ -14,6 +14,8 @@ async function run() {
   for (const url of ['javascript:alert(1)', 'file:///x', 'https://user:pw@host/', 'blob:abc']) assert.equal(webAddress(url), undefined);
   assert.equal(format(base + 'seg.m4s', 'video/mp4'), undefined);
   assert.equal(format(base + 'stream', 'application/vnd.apple.mpegurl'), 'HLS');
+  assert.equal(format(base + 'stream?format=hls'), 'HLS');
+  assert.equal(format(base + 'live.m3u8/token'), 'HLS');
   assert.equal(format('https://doubleclick.net/ad.mp4'), undefined);
   assert.equal(parseManifest('#EXTM3U\n#EXTINF:2,\na.ts', base).kind, 'Live');
   assert.ok(parseManifest('#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES', base).blocked);
@@ -38,6 +40,40 @@ async function run() {
   finder.close();
   finder.add(base + 'late.mp4');
   assert.equal(results.length, 4);
+
+  // A script-driven page with no top-level video, and an iframe using a
+  // blob player, a cached playlist and an extensionless video source.
+  let frameResults;
+  const embedded = createFinder(async () => new Response(child), rows => { frameResults = rows; });
+  const frame = (videos, resources) => ({
+    executeJavaScript: code => vm.runInNewContext(code, {
+      document: { querySelectorAll: () => videos },
+      performance: { getEntriesByType: () => resources },
+    }),
+  });
+  const embeddedPlayer = { currentSrc: 'blob:example', title: 'Embedded',
+    querySelectorAll: () => [{ src: base + 'stream' }, { src: base + 'seg.m4s' }] };
+  const frames = [frame([], []), { executeJavaScript() { throw Error('removed'); } },
+    frame([embeddedPlayer], [{ name: base + 'cached.m3u8?x=1' }])];
+  await Promise.all(frames.map(f => collectFrame(f, embedded)));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(frameResults.map(r => r.url), [base + 'stream', base + 'cached.m3u8?x=1']);
+  assert.equal(frameResults[1].kind, 'Recorded');
+  embedded.close();
+  let attempts = 0, retryItems;
+  const retry = createFinder(async () => {
+    if (++attempts === 1) throw Error('not ready yet');
+    return new Response(child);
+  }, rows => { retryItems = rows; });
+  retry.add(base + 'retry.m3u8');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(retryItems[0].kind, 'Unverified');
+  retry.retryUnverified();
+  retry.retryUnverified();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(attempts, 2);
+  assert.equal(retryItems[0].kind, 'Recorded');
+  retry.close();
 
   // Exercise the real picker against a tiny in-memory dialog and IPC bridge.
   const nodes = new Map(), foundVideos = new Map(), state = { watching: Array(7).fill({}) };
@@ -77,6 +113,16 @@ async function run() {
   view['dom-ready']();
   publish('test', results);
   $('#finderAll').onclick();
+  api.finderRescan = async id => {
+    assert.equal(id, 'test');
+    publish(id, [...results, ...frameResults]);
+    return true;
+  };
+  assert.equal($('#finderRescan').disabled, false);
+  await $('#finderRescan').onclick();
+  assert.match($('#finderStatus').textContent, /Found 2 new videos/);
+  assert.equal($('#finderPage').kids[0], view);
+  assert.equal($('#finderAdd').textContent, 'Add 2 to Multiview');
   await submit('example.org');
   assert.equal($('#finderAdd').textContent, 'Add 2 to Multiview');
   assert.equal($('#finderBack').disabled, false);
@@ -106,6 +152,18 @@ async function run() {
   assert.equal(state.watching.length, 9);
   assert.equal(foundVideos.size, 2);
   assert.equal([...foundVideos.values()][0].media.height, 720);
+  state.watching.pop();
+  await submit('example.org/watch');
+  const page = $('#finderPage').kids[0];
+  page['dom-ready']();
+  page['media-started-playing']();
+  assert.match($('#finderStatus').textContent, /Add page as tile/);
+  assert.equal($('#finderPageTile').hidden, false);
+  $('#finderPageTile').onclick();
+  const fallback = foundVideos.get(state.watching.at(-1).key);
+  assert.equal(fallback.media.type, 'page');
+  assert.equal(fallback.media.focus, false);
+  assert.equal(fallback.media.url, 'https://example.org/watch');
   const player = { levels: [{height: 720}, {height: 1080}], autoLevelEnabled: false };
   ctx.applyQuality(player, 720);
   assert.equal(player.currentLevel, 0);

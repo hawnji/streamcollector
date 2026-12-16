@@ -41,10 +41,12 @@ function openVideoFinder(url) {
   const dialog = $('#finder'), page = $('#finderPage'), input = $('#finderUrl');
   const video = $('#finderPreview video'), status = $('#finderStatus');
   const chosen = new Set(), quality = new Map();
-  let generation = 0, partition, timer, browser, preview, previewHls, source, items = [];
+  let generation = 0, partition, browser, preview, previewHls, source, items = [];
   let ready = false;
   const star = $('#finderStar'), back = $('#finderBack'), forward = $('#finderForward');
   const reload = $('#finderReload'), bar = $('#finderBookmarks');
+  const rescan = $('#finderRescan');
+  let rescanning = false;
   const bookmarks = new Map();
   try {
     for (const [url, name] of JSON.parse(localStorage.getItem('finderBookmarks') || '[]')) {
@@ -53,6 +55,9 @@ function openVideoFinder(url) {
   } catch (_) { /* Storage may be unavailable. */ }
 
   function navigation() {
+    rescan.disabled = !ready || rescanning;
+    $('#finderPageTile').hidden = !ready || !source;
+    $('#finderPageTile').disabled = !remaining() || existing(source);
     back.disabled = !ready || !browser.canGoBack();
     forward.disabled = !ready || !browser.canGoForward();
     reload.disabled = !source;
@@ -92,6 +97,21 @@ function openVideoFinder(url) {
   back.onclick = () => { endPreview(); browser.goBack(); };
   forward.onclick = () => { endPreview(); browser.goForward(); };
   reload.onclick = () => { endPreview(); if (ready) browser.reload(); else go(source); };
+  rescan.onclick = async () => {
+    if (!ready || rescanning) return;
+    const id = partition, before = new Set(items.map(i => i.url));
+    rescanning = rescan.disabled = true;
+    status.textContent = 'Checking the page and embedded players…';
+    let done = false;
+    try { done = await api.finderRescan(id); } catch (_) { /* page closed */ }
+    if (partition !== id) return;
+    rescanning = false;
+    navigation();
+    const added = items.filter(i => !before.has(i.url)).length;
+    status.textContent = !done ? 'Could not finish scanning. Try again after the page loads.'
+      : added ? 'Found ' + added + (added === 1 ? ' new video.' : ' new videos.')
+      : 'No new links yet. Press Play and rescan, or use “Add page as tile”.';
+  };
   input.onfocus = () => input.select();
   const remaining = () => MAX_TILES - state.watching.length;
   const existing = url => [...foundVideos.values()].some(c => c.media.url === url);
@@ -142,12 +162,12 @@ function openVideoFinder(url) {
     all.disabled = !free || !total;
     all.textContent = count && count === Math.min(total, free) ? 'Deselect all' :
       total > free ? 'Select first ' + free : 'Select all';
-    add.disabled = !count || count > free;
+    add.disabled = !count || count > free || items.some(i => chosen.has(i.url) && !available(i));
     add.textContent = !free ? 'Multiview full' : count ? 'Add ' + count + ' to Multiview' : 'Add to Multiview';
   }
 
   function render() {
-    for (const url of chosen) if (!items.some(i => i.url === url && available(i))) chosen.delete(url);
+    for (const url of chosen) if (!items.some(i => i.url === url && !i.blocked && !existing(url))) chosen.delete(url);
     $('#finderCount').textContent = items.length + (items.length === 1 ? ' video' : ' videos');
     const rows = items.map((item, index) => {
       const url = item.url, ok = available(item);
@@ -175,10 +195,10 @@ function openVideoFinder(url) {
 
   function reset() {
     generation++;
-    clearInterval(timer);
     endPreview();
     browser = null;
     ready = false;
+    rescanning = false;
     source = null;
     navigation();
     page.replaceChildren(el('p', {}, 'Search the web, enter an address or open a bookmark. Press Play on a page to find its videos.'));
@@ -241,6 +261,9 @@ function openVideoFinder(url) {
     }
     view.addEventListener('did-navigate', navigated);
     view.addEventListener('did-navigate-in-page', navigated);
+    view.addEventListener('media-started-playing', () => {
+      if (browser === view && !items.length) status.textContent = 'Playback detected. If no direct video appears, use “Add page as tile” to reopen the site in Multiview.';
+    });
     view.addEventListener('did-fail-load', e => {
       if (browser === view && e.isMainFrame && e.errorCode !== -3) status.textContent = 'Page failed to load. Check the URL or try a direct video link.';
     });
@@ -249,30 +272,21 @@ function openVideoFinder(url) {
       ready = true;
       navigated({ url: view.getURL() });
       status.textContent = 'Listening for videos. Press Play on the page to detect more.';
-      clearInterval(timer);
-      // Include lazy players whose other source options haven't been requested.
-      const collect = async () => {
-        try {
-          const list = await view.executeJavaScript("(" + collectSources.toString() + ")()");
-          if (browser === view && list.length) api.finderAdd(partition, list);
-        } catch (_) { /* navigating */ }
-      };
-      collect();
-      timer = setInterval(collect, 2500);
     });
     page.replaceChildren(view);
   }
 
-  function collectSources() {
-    const list = [];
-    for (const v of document.querySelectorAll('video')) {
-      for (const src of [v.currentSrc, v.src, ...Array.from(v.querySelectorAll('source'), s => s.src)]) {
-        if (/^https?:/i.test(src)) list.push({ url: src, label: v.title || v.getAttribute('aria-label') });
-        if (list.length >= 60) return list;
-      }
-    }
-    return list;
-  }
+  $('#finderPageTile').onclick = () => {
+    if (!ready || !source || existing(source) || !remaining()) return;
+    const key = 'finder:' + crypto.randomUUID();
+    foundVideos.set(key, {
+      name: browser.getTitle() || new URL(source).hostname, sourceName: 'Web player', webUrl: source,
+      media: { type: 'page', url: source, focus: false },
+    });
+    addTile(key, { quiet: true });
+    dialog.close();
+    toast('Page added. Press Play in the tile if needed.');
+  };
 
   $('#finderAll').onclick = () => {
     const options = items.filter(available).slice(0, remaining());
@@ -282,6 +296,7 @@ function openVideoFinder(url) {
     render();
   };
   $('#finderAdd').onclick = () => {
+    if ($('#finderAdd').disabled) return;
     let count = 0;
     for (const i of items) {
       if (!remaining() || !chosen.has(i.url) || !available(i)) continue;
