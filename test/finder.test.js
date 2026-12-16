@@ -2,7 +2,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const { webAddress, format, parseManifest, createFinder, collectFrame } = require('../src/scan/finder');
+const { EventEmitter } = require('node:events');
+const { webAddress, format, parseManifest, createFinder, frameCollector } = require('../src/scan/finder');
 
 const base = 'https://cdn.example/live/';
 const master = '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="audio.m3u8"\n' +
@@ -10,7 +11,59 @@ const master = '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="audio.m3u8"\n' +
   '#EXT-X-STREAM-INF:RESOLUTION=1920x1080\n/high.m3u8\n' +
   '#EXT-X-STREAM-INF:RESOLUTION=1280x720\nother.m3u8';
 const child = '#EXTM3U\n#EXTINF:4,\n1.ts\n#EXT-X-ENDLIST';
+
+// Exercise the window hooks and IPC together. Loading an embedded page
+// must not shut down the active scanner or remove its network listeners.
+async function checkWindowLifecycle() {
+  const app = new EventEmitter(), ipcMain = new EventEmitter(), host = new EventEmitter();
+  const handlers = new Map();
+  ipcMain.handle = (name, fn) => handlers.set(name, fn);
+  app.whenReady = () => ({ then() {} });
+  let requests, rows;
+  const ses = Object.assign(new EventEmitter(), {
+    setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, clearStorageData: async () => {},
+    webRequest: { onBeforeRequest(fn) { requests = fn; }, onHeadersReceived() {} },
+    fetch: async () => new Response(child),
+  });
+  class BrowserWindow {
+    constructor() { this.webContents = host; app.emit('web-contents-created', {}, host); }
+    loadFile() {}
+  }
+  host.setWindowOpenHandler = () => {};
+  host.isDestroyed = () => false;
+  host.send = (_, id, list) => { rows = list; };
+  const ctx = {
+    require(name) {
+      if (name === 'electron') return { app, BrowserWindow, ipcMain, session: { fromPartition: () => ses } };
+      if (name === './scan/finder') return require('../src/scan/finder');
+      if (name === './iptv/playback') return { clear() {} };
+      return name.startsWith('.') ? {} : require(name);
+    },
+    process: { env: {} }, __dirname, setInterval, clearInterval,
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../src/main'), 'utf8'), ctx);
+  ctx.createWindow();
+  const event = { sender: host };
+  const { partition } = handlers.get('finder:start')(event, base);
+  const guest = Object.assign(new EventEmitter(), {
+    session: ses, setWindowOpenHandler() {}, setAudioMuted() {}, isDestroyed: () => false,
+    mainFrame: { framesInSubtree: [], executeJavaScript: async () => [] },
+  });
+  try {
+    host.emit('did-start-loading');
+    host.emit('did-attach-webview', {}, guest);
+    host.emit('did-start-loading');
+    requests({ method: 'GET', url: base + 'live.m3u8' }, () => {});
+    assert.equal(await handlers.get('finder:rescan')(event, partition), 'complete');
+    assert.equal(rows[0].url, base + 'live.m3u8');
+    host.emit('did-navigate');
+    assert.equal(requests, null);
+    assert.equal(await handlers.get('finder:rescan')(event, partition), 'closed');
+  } finally { host.emit('destroyed'); }
+}
+
 async function run() {
+  await checkWindowLifecycle();
   for (const url of ['javascript:alert(1)', 'file:///x', 'https://user:pw@host/', 'blob:abc']) assert.equal(webAddress(url), undefined);
   assert.equal(format(base + 'seg.m4s', 'video/mp4'), undefined);
   assert.equal(format(base + 'stream', 'application/vnd.apple.mpegurl'), 'HLS');
@@ -55,10 +108,21 @@ async function run() {
     querySelectorAll: () => [{ src: base + 'stream' }, { src: base + 'seg.m4s' }] };
   const frames = [frame([], []), { executeJavaScript() { throw Error('removed'); } },
     frame([embeddedPlayer], [{ name: base + 'cached.m3u8?x=1' }])];
-  await Promise.all(frames.map(f => collectFrame(f, embedded)));
+  let stalled = true;
+  const slow = { executeJavaScript: () => stalled ? new Promise(() => {}) : [{ url: base + 'late.mp4' }] };
+  const guest = { isDestroyed: () => false, mainFrame: frames[0] };
+  guest.mainFrame.framesInSubtree = [...frames, slow];
+  const collect = frameCollector(guest, embedded, 20);
+  assert.equal(await collect(), 'partial');
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(frameResults.map(r => r.url), [base + 'stream', base + 'cached.m3u8?x=1']);
   assert.equal(frameResults[1].kind, 'Recorded');
+  stalled = false;
+  guest.mainFrame.framesInSubtree = [frames[0], slow];
+  assert.equal(await collect(), 'complete');
+  assert.equal(frameResults.at(-1).url, base + 'late.mp4');
+  guest.isDestroyed = () => true;
+  assert.equal(await collect(), 'detached');
   embedded.close();
   let attempts = 0, retryItems;
   const retry = createFinder(async () => {
@@ -116,11 +180,11 @@ async function run() {
   api.finderRescan = async id => {
     assert.equal(id, 'test');
     publish(id, [...results, ...frameResults]);
-    return true;
+    return 'partial';
   };
   assert.equal($('#finderRescan').disabled, false);
   await $('#finderRescan').onclick();
-  assert.match($('#finderStatus').textContent, /Found 2 new videos/);
+  assert.match($('#finderStatus').textContent, /Some frames.*Found 3 new videos/);
   assert.equal($('#finderPage').kids[0], view);
   assert.equal($('#finderAdd').textContent, 'Add 2 to Multiview');
   await submit('example.org');
@@ -158,6 +222,14 @@ async function run() {
   page['dom-ready']();
   page['media-started-playing']();
   assert.match($('#finderStatus').textContent, /Add page as tile/);
+  assert.equal($('#finderCount').textContent, '1 web player');
+  assert.equal($('#finderList').kids.length, 1);
+  api.finderRescan = async () => 'partial';
+  await $('#finderRescan').onclick();
+  assert.match($('#finderStatus').textContent, /Some frames.*Add page as tile/);
+  api.finderRescan = async () => 'closed';
+  await $('#finderRescan').onclick();
+  assert.match($('#finderStatus').textContent, /Scanner disconnected/);
   assert.equal($('#finderPageTile').hidden, false);
   $('#finderPageTile').onclick();
   const fallback = foundVideos.get(state.watching.at(-1).key);

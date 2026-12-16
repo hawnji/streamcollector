@@ -8,7 +8,7 @@ const { VodRegistry } = require('./vod');
 const { IptvManager } = require('./iptv');
 const { decodeGuide } = require('./iptv/xmltv');
 const { setupUpdates } = require('./updater');
-const { createFinder, webAddress, format, collectFrame } = require('./scan/finder');
+const { createFinder, webAddress, format, frameCollector } = require('./scan/finder');
 
 function jsonFile(file) {
   return {
@@ -83,7 +83,9 @@ function createWindow() {
       webviewTag: true, // page tiles (a service's own web player)
     },
   });
-  win.webContents.on('did-start-loading', () => { playback.clear(); stopFinder(); });
+  // Loading events can also come from child frames. Only reset the app's
+  // playback and Finder state when the host document itself is replaced.
+  win.webContents.on('did-navigate', () => { playback.clear(); stopFinder(); });
   win.webContents.on('destroyed', () => { playback.clear(); stopFinder(); });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   // Links clicked inside the app open in the normal browser.
@@ -144,7 +146,8 @@ ipcMain.on('finder:add', (e, partition, list) => {
 });
 ipcMain.handle('finder:rescan', async (e, partition) => {
   const current = finder;
-  if (!current?.collect || e.sender !== win.webContents || current.partition !== partition) return false;
+  if (!current || e.sender !== win.webContents || current.partition !== partition) return 'closed';
+  if (!current.collect) return 'detached';
   current.scan.retryUnverified();
   return current.collect();
 });
@@ -170,27 +173,13 @@ app.on('web-contents-created', (_e, contents) => {
     guest.setWindowOpenHandler(() => ({ action: 'deny' }));
     if (guest.session === finder?.ses) {
       const current = finder;
-      const pending = new Map();
-      const collect = current.collect = async () => {
-        if (finder !== current || guest.isDestroyed()) return false;
-        let timeout;
-        try {
-          const scans = guest.mainFrame.framesInSubtree.map(frame => {
-            if (!pending.has(frame)) {
-              pending.set(frame, collectFrame(frame, current.scan).finally(() => pending.delete(frame)));
-            }
-            return pending.get(frame);
-          });
-          return await Promise.race([
-            Promise.all(scans).then(() => true),
-            new Promise(resolve => { timeout = setTimeout(() => resolve(false), 5000); }),
-          ]);
-        } catch (_) { return false; }
-        finally { clearTimeout(timeout); }
-      };
+      const collect = current.collect = frameCollector(guest, current.scan);
       guest.on('dom-ready', collect);
       current.timer = setInterval(collect, 2000);
-      guest.once('destroyed', () => clearInterval(current.timer));
+      guest.once('destroyed', () => {
+        clearInterval(current.timer);
+        current.collect = null;
+      });
       guest.setAudioMuted(true);
       guest.on('will-navigate', (e, url) => { if (!webAddress(url)) e.preventDefault(); });
       guest.on('will-prevent-unload', e => e.preventDefault());

@@ -43,11 +43,40 @@ function frameSources() {
 async function collectFrame(frame, scan) {
   try {
     const rows = await frame.executeJavaScript('(' + frameSources.toString() + ')()');
-    if (!Array.isArray(rows)) return;
+    if (!Array.isArray(rows)) return false;
     for (const row of rows.slice(0, 60)) {
       if (typeof row?.url === 'string') scan.add(row.url, String(row.mime || ''), String(row.label || '').slice(0, 100));
     }
-  } catch (_) { /* The frame may have navigated or been removed. */ }
+    return true;
+  } catch (_) { return false; } // A frame may have navigated or been removed.
+}
+
+// Report results from responsive frames even when another player never loads.
+function frameCollector(guest, scan, waitMs = 1800) {
+  const pending = new WeakMap();
+  function check(frame) {
+    if (pending.has(frame)) return pending.get(frame);
+    let timer;
+    const task = Promise.race([
+      collectFrame(frame, scan),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), waitMs); }),
+    ]).finally(() => {
+      clearTimeout(timer);
+      pending.delete(frame);
+    });
+    pending.set(frame, task);
+    return task;
+  }
+  return async () => {
+    if (guest.isDestroyed()) return 'detached';
+    try {
+      const root = guest.mainFrame;
+      const frames = new Set([root, ...root.framesInSubtree]);
+      const results = await Promise.all([...frames].map(check));
+      if (results.every(Boolean)) return 'complete';
+      return results.some(Boolean) ? 'partial' : 'unavailable';
+    } catch (_) { return 'unavailable'; }
+  };
 }
 
 function parseManifest(text, base) {
@@ -156,4 +185,4 @@ function createFinder(fetch, publish) {
   }
   return { add, retryUnverified, close() { closed = true; for (const c of active) c.abort(); } };
 }
-module.exports = { createFinder, webAddress, format, parseManifest, collectFrame };
+module.exports = { createFinder, webAddress, format, parseManifest, frameCollector };

@@ -42,7 +42,7 @@ function openVideoFinder(url) {
   const video = $('#finderPreview video'), status = $('#finderStatus');
   const chosen = new Set(), quality = new Map();
   let generation = 0, partition, browser, preview, previewHls, source, items = [];
-  let ready = false;
+  let ready = false, playingPage = null;
   const star = $('#finderStar'), back = $('#finderBack'), forward = $('#finderForward');
   const reload = $('#finderReload'), bar = $('#finderBookmarks');
   const rescan = $('#finderRescan');
@@ -71,7 +71,7 @@ function openVideoFinder(url) {
 
   function drawBookmarks() {
     bar.replaceChildren('Bookmarks');
-    if (!bookmarks.size) bar.append('Use ☆ to save a page on this device.');
+    if (!bookmarks.size) bar.append(el('small', {}, 'Use ☆ to save a page on this device.'));
     for (const [url, name] of bookmarks) {
       bar.append(el('span', {},
         el('button', { class: 'ghost', title: url, onclick: () => go(url) }, name),
@@ -102,15 +102,21 @@ function openVideoFinder(url) {
     const id = partition, before = new Set(items.map(i => i.url));
     rescanning = rescan.disabled = true;
     status.textContent = 'Checking the page and embedded players…';
-    let done = false;
-    try { done = await api.finderRescan(id); } catch (_) { /* page closed */ }
+    let result = 'unavailable';
+    try { result = await api.finderRescan(id); } catch (_) { /* page closed */ }
     if (partition !== id) return;
     rescanning = false;
     navigation();
     const added = items.filter(i => !before.has(i.url)).length;
-    status.textContent = !done ? 'Could not finish scanning. Try again after the page loads.'
-      : added ? 'Found ' + added + (added === 1 ? ' new video.' : ' new videos.')
-      : 'No new links yet. Press Play and rescan, or use “Add page as tile”.';
+    const note = result === 'partial' ? 'Some frames didn’t respond. ' : '';
+    if (added) status.textContent = note + 'Found ' + added + (added === 1 ? ' new video.' : ' new videos.');
+    else if (result === 'closed' || result === 'detached') {
+      status.textContent = 'Scanner disconnected. Reopen Video Finder to reconnect, or use “Add page as tile”.';
+    } else if (result === 'unavailable') {
+      status.textContent = 'The page didn’t respond to the scan. You can still use “Add page as tile”.';
+    } else if (playingPage === source) {
+      status.textContent = note + 'No new direct links. Use the site’s player in Multiview with “Add page as tile”.';
+    } else status.textContent = note + 'No new links yet. Press Play and rescan, or use “Add page as tile”.';
   };
   input.onfocus = () => input.select();
   const remaining = () => MAX_TILES - state.watching.length;
@@ -189,6 +195,13 @@ function openVideoFinder(url) {
         el('div', { class: 'finder-actions' }, select, el('button', { class: 'ghost small',
           disabled: !ok, onclick: () => play(item) }, '▷ Preview')));
     });
+    if (playingPage && playingPage === source && !items.some(i => i.page === source && !i.blocked)) {
+      if (!items.length) $('#finderCount').textContent = '1 web player';
+      rows.unshift(el('div', { class: 'finder-item' },
+        el('b', {}, browser.getTitle() || new URL(source).hostname),
+        el('small', {}, 'Site player · ' + new URL(source).hostname),
+        el('p', {}, 'No direct video link detected. “Add page as tile” reopens this player in Multiview. You may need to press Play again.')));
+    }
     $('#finderList').replaceChildren(...rows);
     controls();
   }
@@ -197,6 +210,7 @@ function openVideoFinder(url) {
     generation++;
     endPreview();
     browser = null;
+    playingPage = null;
     ready = false;
     rescanning = false;
     source = null;
@@ -257,12 +271,16 @@ function openVideoFinder(url) {
       if (browser !== view || e.isMainFrame === false || !/^https?:/.test(e.url)) return;
       input.value = e.url;
       source = finderAddress(e.url)?.href;
+      if (playingPage !== source) { playingPage = null; render(); }
       navigation();
     }
     view.addEventListener('did-navigate', navigated);
     view.addEventListener('did-navigate-in-page', navigated);
     view.addEventListener('media-started-playing', () => {
-      if (browser === view && !items.length) status.textContent = 'Playback detected. If no direct video appears, use “Add page as tile” to reopen the site in Multiview.';
+      if (browser !== view || !source) return;
+      playingPage = source;
+      render();
+      if (!items.length) status.textContent = 'Playback detected. If no direct video appears, use “Add page as tile” to reopen the site in Multiview.';
     });
     view.addEventListener('did-fail-load', e => {
       if (browser === view && e.isMainFrame && e.errorCode !== -3) status.textContent = 'Page failed to load. Check the URL or try a direct video link.';
