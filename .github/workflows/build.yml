@@ -1,24 +1,23 @@
-name: Build Windows app
+name: Release Windows app
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      publish_release:
-        description: 'Publish this build as a GitHub release (tag v<package.json version>)'
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - uses: actions/setup-node@v4
         with:
@@ -31,34 +30,32 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Check for a new version on main
+        id: version
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          previous=$(git show HEAD^:package.json | node -p "JSON.parse(require('fs').readFileSync(0)).version")
+          if [[ "$version" != "$previous" || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build installer and portable exe
+        if: steps.version.outputs.tag
         run: npx electron-builder --win nsis portable --x64 --publish never
 
-      - name: Upload build
-        uses: actions/upload-artifact@v4
-        with:
-          name: StreamCollector-Windows
-          path: |
-            dist/*.exe
-          if-no-files-found: error
-
-      # Releases are only published by hand: Actions > Build Windows app >
-      # Run workflow, with "Publish this build as a GitHub release" ticked.
-      - name: Read version
-        id: ver
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+      - name: Publish full Windows release
+        if: steps.version.outputs.tag
         shell: bash
-        run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: Publish GitHub release
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: Stream Collector ${{ steps.ver.outputs.tag }}
-          files: |
-            dist/*.exe
-            dist/*.exe.blockmap
-            dist/latest.yml
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          setup="dist/StreamCollector-Setup-${TAG#v}.exe"
+          portable="dist/StreamCollector-Portable-${TAG#v}.exe"
+          for file in "$setup" "$portable" "$setup.blockmap" dist/latest.yml; do
+            test -s "$file" || { echo "Missing $file"; exit 1; }
+          done
+          gh release create "$TAG" "$setup" "$portable" "$setup.blockmap" dist/latest.yml \
+            --target "$GITHUB_SHA" --title "Stream Collector $TAG" --generate-notes

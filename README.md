@@ -115,4 +115,6 @@ Code layout:
 
 ## Downloads and builds
 
-Every push to `main` builds the app on GitHub (Actions → "Build Windows app"), and the `.exe` files are attached to that run for testing. A GitHub Release is only published by hand: open Actions → "Build Windows app" → **Run workflow**, tick **Publish this build as a GitHub release**, and run it. The release is tagged with the version in `package.json`. Download published versions from the repository's **Releases** page.
+Download the Windows installer or portable executable from [GitHub Releases](https://github.com/hawnji/streamcollector/releases/latest).
+
+Pull requests and pushes to `main` run the tests. A change to the version in `package.json` on `main` publishes a full release with both executables and the updater files. Keep `package-lock.json` in sync. To retry an unpublished version, run **Actions → Release Windows app → Run workflow** on `main`. The workflow does not upload separate Actions artifacts.
