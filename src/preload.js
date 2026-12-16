@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  finderStart: url => ipcRenderer.invoke('finder:start', url),
+  finderAdd: (id, list) => ipcRenderer.send('finder:add', id, list),
+  finderStop: id => ipcRenderer.send('finder:stop', id),
+  onFinderItems: fn => { ipcRenderer.on('finder:items', (_e, id, items) => fn(id, items)); },
   listSources: () => ipcRenderer.invoke('sources:list'),
   setSourceEnabled: (id, on) => ipcRenderer.invoke('sources:setEnabled', id, on),
   loadCatalog: force => ipcRenderer.invoke('catalog:load', force),
@@ -26,6 +30,7 @@ contextBridge.exposeInMainWorld('api', {
   iptvAddPlaylistFile: opts => ipcRenderer.invoke('iptv:addPlaylistFile', opts),
   iptvUpdatePlaylist: (id, patch) => ipcRenderer.invoke('iptv:updatePlaylist', id, patch),
   iptvRemovePlaylist: id => ipcRenderer.invoke('iptv:removePlaylist', id),
+  iptvRelease: token => ipcRenderer.send('iptv:release', token),
   iptvResolve: (key, alt) => ipcRenderer.invoke('iptv:resolve', key, alt),
   iptvExport: opts => ipcRenderer.invoke('iptv:export', opts),
   iptvPlaylistGroups: id => ipcRenderer.invoke('iptv:playlistGroups', id),

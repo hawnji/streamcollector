@@ -304,3 +304,45 @@ button.g-name:hover { background: var(--panel-2); }
 #healthInterval { margin: 0 4px; padding: 1px 2px; }
 .pick-all { font-weight: normal; font-size: 12px; margin-left: 6px; white-space: nowrap; } .pick-all .link { font-size: 12px; }
 .health-every { margin-left: 24px; font-size: 13px; }
+
+/* Video Finder */
+#openFinder, #finder .btn { flex: none; padding: 8px 15px; white-space: nowrap; }
+@media (max-width: 1120px) { .watch-toolbar .hint { display:none; } .watch-toolbar .master { margin-left:auto; } }
+#finder { width: min(1280px, 96vw); height: min(820px, 92vh); }
+#finder[open], .finder-side { display:flex; flex-direction:column; gap:14px; }
+#finder header, #finder footer, #finder form, .finder-actions { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+#finder h2 { margin:0; }
+#finderUrl, .finder-quality {
+  color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; font:inherit;
+}
+#finderUrl { flex:1; min-width:0; }
+#finderForm .icon-btn { font-size:20px; }
+#finderStar[aria-pressed="true"] { color:var(--warn); }
+#finderBookmarks { display:flex; align-items:center; gap:8px; overflow-x:auto; flex:none; font-size:12px; color:var(--muted); }
+#finderBookmarks span { display:flex; align-items:center; border-radius:6px; background:var(--panel-2); padding-right:5px; }
+#finderBookmarks .ghost { max-width:190px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; color:var(--text); border:0; }
+#finderBookmarks .ghost:hover { color:var(--accent); }
+.finder-body { flex:1; min-height:0; display:grid; grid-template-columns: minmax(0,1fr) minmax(315px,32%); gap:16px; }
+#finderStage { position:relative; background:#090b10; border-radius:8px; overflow:hidden; }
+#finderPage, #finderPreview, #finderPage webview, #finderPreview video { width:100%; height:100%; }
+#finderPage { display:grid; place-items:center; color:var(--muted); text-align:center; }
+#finderPage p { max-width:330px; padding:18px; }
+#finderPreview { position:absolute; inset:0; background:black; }
+#endPreview { position:absolute; top:10px; right:10px; }
+.finder-side { min-height:0; min-width:0; }
+#finderList { overflow:auto; }
+.finder-item { padding:12px; margin-bottom:8px; background:var(--panel-2); border:1px solid var(--line); border-radius:8px; }
+.finder-item:has(input:checked) { border-color:var(--accent); background:#192a44; }
+.finder-item label { display:flex; align-items:center; gap:8px; cursor:pointer; }
+.finder-item input { accent-color:var(--accent); }
+.finder-item b, .finder-item small { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.finder-item small { margin:5px 0 10px; color:#aebbd0; }
+#finderStatus { color:var(--muted); font-size:13px; }
+.finder-quality { font-size:12px; padding:5px; }
+.tile .finder-quality { max-width:72px; }
+.tile:has(.finder-quality) { container-type:inline-size; }
+@container (max-width: 420px) {
+  .tile .bar input.vol { width:36px; }
+  .tile .bar { gap:3px; padding:4px; }
+  .tile .bar button { padding:3px 4px; }
+}

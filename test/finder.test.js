@@ -1,0 +1,117 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { webAddress, format, parseManifest, createFinder } = require('../src/scan/finder');
+
+const base = 'https://cdn.example/live/';
+const master = '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="audio.m3u8"\n' +
+  '#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720\nlow.m3u8?sig=abc%2F1\n' +
+  '#EXT-X-STREAM-INF:RESOLUTION=1920x1080\n/high.m3u8\n' +
+  '#EXT-X-STREAM-INF:RESOLUTION=1280x720\nother.m3u8';
+const child = '#EXTM3U\n#EXTINF:4,\n1.ts\n#EXT-X-ENDLIST';
+async function run() {
+  for (const url of ['javascript:alert(1)', 'file:///x', 'https://user:pw@host/', 'blob:abc']) assert.equal(webAddress(url), undefined);
+  assert.equal(format(base + 'seg.m4s', 'video/mp4'), undefined);
+  assert.equal(format(base + 'stream', 'application/vnd.apple.mpegurl'), 'HLS');
+  assert.equal(format('https://doubleclick.net/ad.mp4'), undefined);
+  assert.equal(parseManifest('#EXTM3U\n#EXTINF:2,\na.ts', base).kind, 'Live');
+  assert.ok(parseManifest('#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES', base).blocked);
+  const data = parseManifest(master, base);
+  assert.deepEqual(data.heights, [1080, 720]);
+  assert.equal(data.variants[0], base + 'low.m3u8?sig=abc%2F1');
+  assert.equal(data.variants[1], 'https://cdn.example/high.m3u8');
+  let results;
+  const finder = createFinder(async url => new Response(url.endsWith('master.m3u8') ? master : child), list => { results = list; });
+  finder.add(data.variants[0]);
+  finder.add(base + 'master.m3u8');
+  finder.add(base + 'audio.m3u8');
+  finder.add(base + 'another.m3u8');
+  finder.add(base + 'movie.mp4');
+  finder.add(base + 'movie.mp4');
+  finder.add(base + 'movie', 'video/webm');
+  await new Promise(resolve => setImmediate(resolve));
+  finder.add(data.variants[1]);
+  assert.deepEqual(results.map(i => i.format), ['HLS', 'HLS', 'MP4', 'WebM']);
+  assert.equal(results[0].kind, 'Recorded');
+  assert.deepEqual(results[0].heights, [1080, 720]);
+  finder.close();
+  finder.add(base + 'late.mp4');
+  assert.equal(results.length, 4);
+
+  // Exercise the real picker against a tiny in-memory dialog and IPC bridge.
+  const nodes = new Map(), foundVideos = new Map(), state = { watching: Array(7).fill({}) };
+  function el(tag, attrs, ...kids) {
+    return { tag, ...attrs, kids, replaceChildren(...children) { this.kids = children; },
+      append(child) { this.kids.push(child); }, setAttribute(k,v) { this[k] = v; },
+      addEventListener(k, fn) { this[k] = fn; }, canGoBack() { return !!this.previous; }, canGoForward() { return false; },
+      getURL() { return this.src; }, getTitle() { return 'My videos'; },
+      loadURL(url) { this.previous = this.src; this.src = url; this['did-navigate']({ url }); },
+      goBack() { this.loadURL(this.previous); },
+      removeAttribute() {}, load() {}, close() { this.onclose(); } };
+  }
+  function $(id) {
+    if (!nodes.has(id)) nodes.set(id, el(id));
+    return nodes.get(id);
+  }
+  let publish;
+  const api = { onFinderItems(fn) { publish = fn; }, finderStart: async url => ({ partition: 'test', direct: url.endsWith('.m3u8') }),
+    finderAdd() {}, finderStop() {} };
+  const storage = new Map();
+  const ctx = { $, el, state, api, URL, crypto, foundVideos, clearInterval, setInterval() {}, MAX_TILES: 9,
+    localStorage: { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v) },
+    addTile(key) { state.watching.push({ key }); }, toast() {} };
+  const script = fs.readFileSync(require.resolve('../src/renderer/finder'), 'utf8');
+  vm.runInNewContext(script, ctx);
+  assert.equal(ctx.finderAddress('example.org/path').href, 'https://example.org/path');
+  for (const bad of ['file:///video.mp4', 'javascript:alert(1)', 'https://user:pw@mail.example/', 'https://']) {
+    assert.equal(ctx.finderAddress(bad), null);
+  }
+  const submit = async value => {
+    $('#finderUrl').value = value;
+    await $('#finderForm').onsubmit({ preventDefault() {} });
+  };
+  await submit('live wildlife & birds');
+  const view = $('#finderPage').kids[0];
+  assert.equal(new URL(view.src).searchParams.get('q'), 'live wildlife & birds');
+  view['dom-ready']();
+  publish('test', results);
+  $('#finderAll').onclick();
+  await submit('example.org');
+  assert.equal($('#finderAdd').textContent, 'Add 2 to Multiview');
+  assert.equal($('#finderBack').disabled, false);
+  $('#finderStar').onclick();
+  assert.deepEqual(JSON.parse(storage.get('finderBookmarks')), [['https://example.org/', 'My videos']]);
+  $('#finderBack').onclick();
+  assert.equal(new URL($('#finderUrl').value).hostname, 'html.duckduckgo.com');
+  $('#finder').close();
+  nodes.clear();
+  vm.runInNewContext(script, { ...ctx });
+  const bookmark = $('#finderBookmarks').kids[1];
+  await bookmark.kids[0].onclick();
+  assert.equal($('#finderUrl').value, 'https://example.org/');
+  bookmark.kids[1].onclick();
+  assert.equal(storage.get('finderBookmarks'), '[]');
+  $('#finder').close();
+  $('#finderUrl').value = base + 'master.m3u8';
+  await $('#finderForm').onsubmit({ preventDefault() {} });
+  publish('stale', results);
+  assert.equal($('#finderList').kids.length, 0);
+  publish('test', results);
+  $('#finderAll').onclick();
+  assert.equal($('#finderAdd').textContent, 'Add 2 to Multiview');
+  const select = $('#finderList').kids[0].kids[2].kids[0];
+  select.onchange({ target: { value: '720' } });
+  $('#finderAdd').onclick();
+  assert.equal(state.watching.length, 9);
+  assert.equal(foundVideos.size, 2);
+  assert.equal([...foundVideos.values()][0].media.height, 720);
+  const player = { levels: [{height: 720}, {height: 1080}], autoLevelEnabled: false };
+  ctx.applyQuality(player, 720);
+  assert.equal(player.currentLevel, 0);
+  ctx.applyQuality(player, 0);
+  assert.equal(player.currentLevel, -1);
+  assert.equal(player.capLevelToPlayerSize, true);
+  console.log('Video Finder detection, grouping, selection and quality tests passed');
+}
+run().catch(err => { console.error(err); process.exitCode = 1; });

@@ -49,7 +49,7 @@ module.exports = function createTubi(ctx) {
     homepage: 'https://tubitv.com/live',
 
     async listChannels() {
-      const html = await (await request(LIVE_PAGE, { headers: { Accept: 'text/html' } })).text();
+      const html = await request(LIVE_PAGE, { headers: { Accept: 'text/html' }, read: r => r.text() });
       const genres = parseGenres(html);
       if (!genres) throw new Error('Could not read the channel list from tubitv.com/live (Tubi may have changed its site, or isn\'t available in your country)');
 

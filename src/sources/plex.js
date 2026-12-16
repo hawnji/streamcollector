@@ -79,7 +79,7 @@ module.exports = function createPlex(ctx) {
     const res = await request(`${LUMA}?lumaCache=static-when-signed-out&url=${encodeURIComponent(encodeURIComponent(luma))}`, {
       method: 'POST', headers: { Accept: 'application/json', Origin: 'https://watch.plex.tv', Referer: LIVE_PAGE }, timeoutMs: 45000,
     });
-    return parseCategory(await res.json());
+    return parseCategory(res);
   }
 
   // Schedules for every channel in Plex's guide categories (refreshed hourly).
@@ -122,7 +122,7 @@ module.exports = function createPlex(ctx) {
     homepage: LIVE_PAGE,
 
     async listChannels() {
-      const html = await (await request(LIVE_PAGE, { headers: { Accept: 'text/html' }, timeoutMs: 45000 })).text();
+      const html = await request(LIVE_PAGE, { headers: { Accept: 'text/html' }, timeoutMs: 45000, read: r => r.text() });
       const chans = parseChannels(html);
       if (!chans.length) throw new Error('Could not read the channel list from watch.plex.tv (Plex may have changed its site)');
       ctx.log(`Plex: ${chans.length} channels`);

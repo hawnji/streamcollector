@@ -64,15 +64,15 @@ async function probe(stream, fetchOpts = {}) {
   const headers = { Accept: '*/*' };
   if (stream.userAgent) headers['User-Agent'] = stream.userAgent;
   if (stream.referrer) headers.Referer = stream.referrer;
-  const get = (url, extra) => request(url, { headers: { ...headers, ...extra }, timeoutMs: fetchOpts.timeoutMs || TIMEOUT });
+  const get = (url, extra, max) => request(url, { read: r => readSome(r, max), headers: { ...headers, ...extra }, timeoutMs: fetchOpts.timeoutMs || TIMEOUT });
   const started = Date.now();
   try {
     if (/\.(mp4|webm|mkv|ogv|mp3|aac)(\?|$)/i.test(stream.url)) {
-      await readSome(await get(stream.url, { Range: 'bytes=0-65535' }));
+      await get(stream.url, { Range: 'bytes=0-65535' });
       return { ok: true, ms: Date.now() - started };
     }
     let url = stream.url;
-    let text = (await readSome(await get(url))).toString('utf8');
+    let text = (await get(url)).toString('utf8');
     if (!/#EXTM3U/.test(text.slice(0, 1024))) {
       // Not an HLS playlist (e.g. DASH or a plain stream): an answer is enough.
       return { ok: true, ms: Date.now() - started };
@@ -82,11 +82,11 @@ async function probe(stream, fetchOpts = {}) {
       const variant = uris(text)[0];
       if (!variant) throw new Error('empty playlist');
       url = new URL(variant, url).href;
-      text = (await readSome(await get(url))).toString('utf8');
+      text = (await get(url)).toString('utf8');
     }
     const seg = uris(text)[0];
     if (!seg) throw new Error('playlist has no video segments');
-    await readSome(await get(new URL(seg, url).href, { Range: 'bytes=0-65535' }), 16 * 1024);
+    await get(new URL(seg, url).href, { Range: 'bytes=0-65535' }, 16 * 1024);
     return { ok: true, ms: Date.now() - started };
   } catch (e) {
     return { ok: false, ms: Date.now() - started, error: reasonOf(e) };

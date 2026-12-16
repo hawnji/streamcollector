@@ -204,9 +204,8 @@ util.setFetch(async url => {
   const orgNews = r.channels.find(c => c.key === 'iptv:org:News1.us');
   const res0 = m.resolve(orgNews.key, 0);
   assert.deepEqual([res0.type, res0.url, res0.alts], ['hls', 'https://cdn/n1-1080.m3u8', 4]);
-  assert.deepEqual(m.headerRules, [{ hostSuffix: 'cdn', headers: { 'User-Agent': 'UA/1', Referer: 'https://news.example/', Origin: 'https://news.example' } }]);
-  m.resolve(orgNews.key, 1);
-  assert.equal(m.headerRules.length, 0, 'headers only for the stream that needs them');
+  assert.deepEqual(res0.headerRule, { hostSuffix: 'cdn', headers: { 'User-Agent': 'UA/1', Referer: 'https://news.example/', Origin: 'https://news.example' } });
+  assert.equal(m.resolve(orgNews.key, 1).headerRule, null, 'headers only for the stream that needs them');
   assert.equal(m.resolve(orgNews.key, 3).url, 'https://cdn/n1.m3u8', "the playlist's address comes after iptv-org's");
   assert.equal(m.resolve(orgNews.key, 4).type, 'web', 'out of alternatives');
   assert.equal(m.resolve(r.channels.find(c => c.name === 'Movies').key).type, 'file');

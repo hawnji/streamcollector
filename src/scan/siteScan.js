@@ -164,4 +164,4 @@ async function scanSite(startUrl, { followLinks, loadPage, fetchText, onProgress
   return { pages: results, skippedByRobots };
 }
 
-module.exports = { scanSite, pickStreams, inspectPlaylist, parseRobots, robotsAllows, sameSite, MAX_LINKED };
+module.exports = { scanSite, pickStreams, inspectPlaylist, parseRobots, robotsAllows, sameSite, MAX_LINKED, AD_HOSTS, isDrm };

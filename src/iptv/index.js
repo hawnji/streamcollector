@@ -127,7 +127,6 @@ class IptvManager {
     this.playlistCache = new Map(); // id -> {at, parsed}
     this.guideCache = new Map(); // url -> {at, text}
     this.byKey = new Map();
-    this.headerRules = [];
     this.status = {};
     this.health = new HealthStore(path.join(dir, 'health.json'), { log: m => ctx.log(m) });
     this.allChannels = []; // everything listed, dead channels included
@@ -258,8 +257,8 @@ class IptvManager {
       if (copy && !force && Date.now() - copy.at < ttl) ({ text, at } = copy); // saved copy still fresh (e.g. after a restart)
       else {
         try {
-          const res = await download(directUrl(pl.url), { headers: { Accept: '*/*' }, timeoutMs: 60000 });
-          text = decodeGuide(Buffer.from(await res.arrayBuffer())); // plain or gzip (.m3u.gz)
+          const res = await download(directUrl(pl.url), { headers: { Accept: '*/*' }, timeoutMs: 60000, read: r => r.arrayBuffer() });
+          text = decodeGuide(Buffer.from(res)); // plain or gzip (.m3u.gz)
           try { fs.writeFileSync(file, text); } catch (_) {}
         } catch (e) {
           if (!copy) throw e;
@@ -386,8 +385,8 @@ class IptvManager {
   async guideText(url, force) {
     const hit = this.guideCache.get(url);
     if (hit && !force && Date.now() - hit.at < GUIDE_TTL) return hit.text;
-    const res = await request(url, { headers: { Accept: '*/*' }, timeoutMs: 180000 });
-    const buf = Buffer.from(await res.arrayBuffer());
+    const res = await request(url, { headers: { Accept: '*/*' }, timeoutMs: 180000, read: r => r.arrayBuffer() });
+    const buf = Buffer.from(res);
     if (buf.length > MAX_GUIDE_BYTES) throw new Error('The guide file is too large');
     const text = decodeGuide(buf);
     this.guideCache.set(url, { at: Date.now(), text });
@@ -587,10 +586,8 @@ class IptvManager {
     const headers = {};
     if (s.userAgent) headers['User-Agent'] = s.userAgent;
     if (s.referrer) { headers.Referer = s.referrer; try { headers.Origin = new URL(s.referrer).origin; } catch (_) {} }
-    this.headerRules = this.headerRules.filter(r => r.hostSuffix !== host);
-    if (Object.keys(headers).length) this.headerRules.push({ hostSuffix: host, headers });
     const type = /\.(mp4|webm|ogv|mkv)(\?|$)/i.test(s.url) ? 'file' : 'hls';
-    return { type, url: s.url, alt, alts: c.streams.length };
+    return { type, url: s.url, alt, alts: c.streams.length, headerRule: Object.keys(headers).length ? { hostSuffix: host, headers } : null };
   }
 }
 

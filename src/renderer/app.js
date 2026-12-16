@@ -25,7 +25,8 @@ const state = {
 };
 
 // A tile's channel: a live channel, an on-demand title or a collection channel.
-const channelFor = key => state.byKey.get(key) || state.vodItems.get(key) || iptv.byKey.get(key);
+const foundVideos = new Map();
+const channelFor = key => foundVideos.get(key) || state.byKey.get(key) || state.vodItems.get(key) || iptv.byKey.get(key);
 const isVodKey = key => /^vod(ch)?:/.test(key);
 const isIptvKey = key => key.startsWith('iptv:');
 // IPTV tab state (declared early: the tile code looks channels up here).
@@ -245,7 +246,7 @@ function updateWatchUi() {
   $('#emptyWatch').style.display = n ? 'none' : 'flex';
   $('#grid').style.display = n ? 'grid' : 'none';
   applyLayout();
-  store.set('watching', [...state.watching.map(w => w.key), ...pendingRestore]);
+  store.set('watching', [...state.watching.filter(w => !foundVideos.has(w.key)).map(w => w.key), ...pendingRestore]);
   const vodTiles = {};
   for (const w of state.watching) if (isVodKey(w.key) && state.vodItems.has(w.key)) vodTiles[w.key] = state.vodItems.get(w.key);
   store.set('vodTiles', vodTiles);
@@ -344,7 +345,7 @@ function toggleMute(w) {
 
 function setVolume(w, v) {
   w.volume = Math.max(0, Math.min(1, v));
-  volumes[w.key] = w.volume;
+  if (!foundVideos.has(w.key)) volumes[w.key] = w.volume;
   store.set('volumes', volumes);
   if (w.volume > 0) w.muted = false; // moving the slider turns the sound on
   applyAudio(w);
@@ -367,12 +368,17 @@ function showFallback(w, reason) {
     el('div', {}, el('b', {}, c ? c.name : 'Channel')),
     el('div', { class: 'msg' }, `${reason || 'This stream could not play in the app.'}${c && c.webUrl ? " You can still try the service's own website." : ''}`),
     el('div', { class: 'row' },
+      c?.media ? el('button', { class: 'btn', onclick: () => openVideoFinder(c.webUrl) }, 'Scan again') : null,
       c && c.webUrl ? el('button', { class: 'btn', onclick: () => api.openExternal(c.webUrl) }, 'Open in browser ↗') : null,
       el('button', { class: 'btn secondary', onclick: () => { w.rescanned = false; w.alt = 0; startPlayback(w); } }, 'Retry')),
   ]);
 }
 
 function destroyPlayer(w) {
+  w.gen = (w.gen || 0) + 1;
+  clearTimeout(w.startTimer);
+  w.video.onplaying = null;
+  if (w.playToken) { api.iptvRelease(w.playToken); w.playToken = null; }
   if (w.hls) { try { w.hls.destroy(); } catch (_) {} w.hls = null; }
   destroyPage(w);
   w.ready = false;
@@ -384,18 +390,28 @@ function destroyPlayer(w) {
 }
 
 async function startPlayback(w) {
-  const gen = (w.gen = (w.gen || 0) + 1);
   destroyPlayer(w);
+  const gen = w.gen;
   overlay(w, el('div', { class: 'spinner' }));
   const c = channelFor(w.key);
   let res;
   try {
-    if (c && c.vodChannel) res = await nextChannelItem(w, c);
+    if (c?.media) res = c.media;
+    else if (c && c.vodChannel) res = await nextChannelItem(w, c);
     else if (c && c.vod) res = await api.vodResolve(c.vod);
     else if (isIptvKey(w.key)) res = await api.iptvResolve(w.key, w.alt || 0);
     else res = await api.resolveStream(w.key);
   } catch (e) { res = { type: 'web', reason: e.message }; }
-  if (!state.watching.includes(w) || w.gen !== gen) return; // removed or restarted while loading
+  if (!state.watching.includes(w) || w.gen !== gen) {
+    if (res && res.playbackToken) api.iptvRelease(res.playbackToken);
+    return;
+  }
+  w.playToken = res && res.playbackToken;
+  if (w.playToken && (res.type === 'file' || !window.Hls || !Hls.isSupported())) {
+    const url = new URL(res.url);
+    url.hash = '';
+    res.url = url.href + (url.href.includes('?') ? '&' : '?') + 'scplay=' + res.playbackToken;
+  }
   if (!res) return showFallback(w, 'Nothing in this collection could play.');
   if (res.type === 'page') {
     w.pageFail = res.failText ? { text: res.failText, reason: res.failReason || 'The player could not play this here.' } : null;
@@ -404,10 +420,12 @@ async function startPlayback(w) {
   w.alts = res.alts || 0;
   if (res.type === 'file') return startFile(w, res.url, gen);
   if (res.type !== 'hls') return showFallback(w, res.reason);
-  w.video.controls = !!(c && c.vod); // on-demand titles can be paused and seeked
+  w.video.controls = !!(c?.vod || c?.media);
 
   const video = w.video;
-  const onPlaying = () => {
+  video.onplaying = () => {
+    if (w.gen !== gen || w.ready) return;
+    clearTimeout(w.startTimer);
     overlay(w, null);
     w.ready = true;
     w.rescanned = false;
@@ -416,20 +434,33 @@ async function startPlayback(w) {
     const heard = state.watching.filter(x => !x.muted);
     if (!heard.length || heard.every(x => !x.ready && !x.hls && !x.webview)) setAudio(w.key);
   };
-  video.addEventListener('playing', onPlaying, { once: true });
 
   if (window.Hls && Hls.isSupported()) {
     let recovered = { net: 0, media: 0 };
     const hls = new Hls({
-      capLevelToPlayerSize: true, // small tiles fetch small renditions, saving bandwidth/CPU
+      capLevelToPlayerSize: !c?.media?.height,
       startLevel: -1,
       maxBufferLength: 20,
       liveSyncDurationCount: 3,
       enableWorker: true,
+      ...(res.playbackToken ? {
+        xhrSetup(xhr, url) {
+          if (!xhr.readyState) xhr.open('GET', url, true);
+          xhr.setRequestHeader('Accept', 'application/x-sc-' + res.playbackToken);
+        },
+      } : {}),
     });
     w.hls = hls;
+    if (c?.media) hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      if (w.gen !== gen) return;
+      const heights = [...new Set(hls.levels.map(l => l.height).filter(Boolean))].sort((a,b) => b-a);
+      if (!heights.includes(c.media.height)) c.media.height = 0;
+      w.quality.replaceChildren(...qualityOptions(heights, c.media.height));
+      w.quality.hidden = !heights.length;
+      applyQuality(hls, c.media.height);
+    });
     hls.on(Hls.Events.ERROR, (_evt, data) => {
-      if (!data.fatal) return;
+      if (w.gen !== gen || !data.fatal) return;
       const code = data.response && data.response.code;
       const refused = code >= 400 && code < 500; // retrying won't help
       if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !refused && recovered.net++ < 2) return hls.startLoad();
@@ -445,13 +476,13 @@ async function startPlayback(w) {
     });
     hls.loadSource(res.url);
     hls.attachMedia(video);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+    hls.on(Hls.Events.MANIFEST_PARSED, () => { if (w.gen === gen) video.play().catch(() => {}); });
   } else {
     video.src = res.url;
-    video.play().catch(() => showFallback(w, 'This stream format is not supported here.'));
+    video.play().catch(() => { if (w.gen === gen) showFallback(w, 'This stream format is not supported here.'); });
   }
   // If nothing has started after 25 s, offer the fallback.
-  setTimeout(() => {
+  w.startTimer = setTimeout(() => {
     if (state.watching.includes(w) && w.gen === gen && !w.ready && video.readyState < 2) tryRescan(w, 'The stream took too long to start.');
   }, 25000);
 }
@@ -461,12 +492,13 @@ function startFile(w, url, gen) {
   const video = w.video;
   const c = channelFor(w.key);
   video.controls = true;
-  video.addEventListener('playing', () => {
-    if (w.gen !== gen) return;
+  video.onplaying = () => {
+    if (w.gen !== gen || w.ready) return;
+    if (isIptvKey(w.key)) api.iptvReport(w.key, w.alt || 0, true);
     overlay(w, null);
     w.ready = true;
     if (!anyAudible()) setAudio(w.key);
-  }, { once: true });
+  };
   video.onerror = () => {
     if (w.gen !== gen) return;
     if (c && c.vodChannel) { toast('Skipping a video that would not play.'); return advanceChannel(w); }
@@ -510,6 +542,7 @@ function advanceChannel(w) {
 // The stream failed. Before giving up, look for it again once: "My sites"
 // pages are scanned again, other sources reload their guide.
 async function tryRescan(w, why) {
+  if (w.key.startsWith('finder:')) return showFallback(w, why);
   if (isVodKey(w.key)) return showFallback(w, why);
   if (isIptvKey(w.key)) {
     api.iptvReport(w.key, w.alt || 0, false, why);
@@ -523,8 +556,8 @@ async function tryRescan(w, why) {
   }
   if (w.rescanned) return showFallback(w, why);
   w.rescanned = true;
-  const gen = w.gen;
   destroyPlayer(w);
+  const gen = w.gen;
   overlay(w, [el('div', { class: 'spinner' }), el('div', { class: 'msg' }, 'Stream stopped. Looking for it again…')]);
   let res = null;
   try { res = await api.rescanStream(w.key); } catch (_) {}
@@ -659,6 +692,14 @@ function addTile(key, { quiet = false } = {}) {
     video,
     el('div', { class: 'bar' },
       w.nameEl = el('span', { class: 'name' }, `${c.name} · ${c.sourceName}`),
+      c.media?.type === 'hls' ? w.quality = el('select', {
+        class: 'finder-quality', title: 'Video quality', hidden: true,
+        onclick: e => e.stopPropagation(), ondblclick: e => e.stopPropagation(),
+        onchange: e => {
+          c.media.height = Number(e.target.value);
+          if (w.hls) applyQuality(w.hls, c.media.height);
+        },
+      }) : null,
       w.audioBtn,
       w.slider,
       w.pageBtn = el('button', { title: 'Show the whole page (to use its controls)', style: 'display:none', onclick: e => { e.stopPropagation(); togglePageFocus(w); } }, '▣'),
@@ -680,6 +721,7 @@ function removeTile(key) {
   if (idx < 0) return;
   const [w] = state.watching.splice(idx, 1);
   destroyPlayer(w);
+  foundVideos.delete(key);
   w.el.remove();
   if (!w.muted && !anyAudible() && state.watching[0]) setAudio(state.watching[0].key);
   updateWatchUi();

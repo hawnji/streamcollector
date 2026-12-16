@@ -8,6 +8,7 @@ const { VodRegistry } = require('./vod');
 const { IptvManager } = require('./iptv');
 const { decodeGuide } = require('./iptv/xmltv');
 const { setupUpdates } = require('./updater');
+const { createFinder, webAddress, format } = require('./scan/finder');
 
 function jsonFile(file) {
   return {
@@ -18,6 +19,7 @@ function jsonFile(file) {
 
 let registry;
 let iptv;
+const playback = require('./iptv/playback');
 let win;
 
 function createStore(dir) {
@@ -32,15 +34,22 @@ function createStore(dir) {
 function setupNetwork() {
   const ses = session.defaultSession;
 
+  // Native media cannot set an XHR header. Strip the per-play marker
+  // locally before the first network request, retaining its request ID.
+  ses.webRequest.onBeforeRequest((details, cb) => cb(playback.redirect(details)));
+  ses.webRequest.onCompleted(d => playback.finish(d.id));
+  ses.webRequest.onErrorOccurred(d => playback.finish(d.id));
+
   // Add the headers an adapter asks for (e.g. Plex's guest token) to that
   // adapter's own hosts only.
   ses.webRequest.onBeforeSendHeaders((details, cb) => {
     let host = '';
     try { host = new URL(details.url).hostname; } catch (_) {}
     const headers = details.requestHeaders;
-    for (const rule of [...registry.streamHeaderRules(), ...(iptv ? iptv.headerRules : [])]) {
+    for (const rule of registry.streamHeaderRules()) {
       if (host === rule.hostSuffix || host.endsWith('.' + rule.hostSuffix)) Object.assign(headers, rule.headers);
     }
+    playback.apply(details, host);
     cb({ requestHeaders: headers });
   });
 
@@ -74,6 +83,8 @@ function createWindow() {
       webviewTag: true, // page tiles (a service's own web player)
     },
   });
+  win.webContents.on('did-start-loading', () => { playback.clear(); stopFinder(); });
+  win.webContents.on('destroyed', () => { playback.clear(); stopFinder(); });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   // Links clicked inside the app open in the normal browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -86,6 +97,48 @@ if (process.env.SC_USER_DATA) app.setPath('userData', process.env.SC_USER_DATA);
 // Lets automated UI tests swap in canned network responses.
 if (process.env.SC_TEST_HOOKS) global.scTest = { util };
 
+// One temporary browser per scan. Its cookies and listeners stay separate
+// from both the app's player and the persistent service tiles.
+let finder;
+function stopFinder() {
+  if (!finder) return;
+  const { scan, ses } = finder;
+  finder = null;
+  scan.close();
+  ses.webRequest.onHeadersReceived(null);
+  ses.clearStorageData().catch(() => {});
+}
+ipcMain.handle('finder:start', (event, value) => {
+  const url = webAddress(value);
+  if (!url || event.sender !== win.webContents) throw Error('Invalid video address');
+  stopFinder();
+  const partition = 'finder-' + crypto.randomUUID();
+  const ses = session.fromPartition(partition, { cache: false });
+  ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
+  ses.setPermissionCheckHandler(() => false);
+  ses.on('will-download', e => e.preventDefault());
+  const scan = createFinder((url, opts) => ses.fetch(url, opts), items => {
+    if (!event.sender.isDestroyed()) event.sender.send('finder:items', partition, items);
+  });
+  finder = { partition, ses, scan };
+  ses.webRequest.onHeadersReceived((d, cb) => {
+    cb({});
+    if (d.statusCode < 200 || d.statusCode >= 300) return;
+    const ct = Object.entries(d.responseHeaders || {}).find(([k]) => k.toLowerCase() === 'content-type');
+    scan.add(d.url, String(ct?.[1] || ''));
+  });
+  return { partition, direct: !!format(url) };
+});
+ipcMain.on('finder:add', (e, partition, list) => {
+  if (!finder || e.sender !== win.webContents || finder.partition !== partition || !Array.isArray(list)) return;
+  for (const row of list.slice(0, 60)) {
+    if (typeof row?.url === 'string') finder.scan.add(row.url, '', String(row.label || '').slice(0, 100));
+  }
+});
+ipcMain.on('finder:stop', (e, partition) => {
+  if (finder?.partition === partition && e.sender === win.webContents) stopFinder();
+});
+
 // Page tiles load a service's own website. Lock them down: no Node, no
 // preload, sandboxed, their own cookie jar, web addresses only, no pop-ups.
 app.on('web-contents-created', (_e, contents) => {
@@ -95,12 +148,18 @@ app.on('web-contents-created', (_e, contents) => {
     prefs.nodeIntegrationInSubFrames = false;
     prefs.contextIsolation = true;
     prefs.sandbox = true;
-    prefs.partition = 'persist:pages';
+    const partition = params.partition || prefs.partition;
+    prefs.partition = finder && partition === finder.partition ? partition : 'persist:pages';
     prefs.autoplayPolicy = 'no-user-gesture-required';
     if (!/^https?:\/\//.test(params.src || '')) event.preventDefault();
   });
   contents.on('did-attach-webview', (_ev, guest) => {
     guest.setWindowOpenHandler(() => ({ action: 'deny' }));
+    if (guest.session === finder?.ses) {
+      guest.setAudioMuted(true);
+      guest.on('will-navigate', (e, url) => { if (!webAddress(url)) e.preventDefault(); });
+      guest.on('will-prevent-unload', e => e.preventDefault());
+    }
   });
 });
 
@@ -122,7 +181,7 @@ app.whenReady().then(() => {
     log: (...a) => console.log('[sources]', ...a),
     scanner: {
       loadPage: url => require('./scan/pageLoader').loadPage(url),
-      fetchText: url => util.request(url, { headers: { Accept: '*/*' } }).then(r => r.text()),
+      fetchText: url => util.request(url, { headers: { Accept: '*/*' }, read: r => r.text() }),
     },
   };
   registry = new Registry(ctx, path.join(dataDir, 'sources'));
@@ -207,7 +266,8 @@ app.whenReady().then(() => {
   ipcMain.handle('iptv:setHealth', wrap((_e, patch) => ({ health: iptv.setHealth(patch || {}) })));
   ipcMain.handle('iptv:checkHealth', wrap(async (_e, force) => { iptv.checkHealth({ force: !!force }); return { started: true }; }));
   ipcMain.handle('iptv:report', (_e, key, alt, ok, error) => iptv.report(key, Number(alt) || 0, !!ok, error));
-  ipcMain.handle('iptv:resolve', (_e, key, alt) => iptv.resolve(key, Number(alt) || 0));
+  ipcMain.handle('iptv:resolve', (_e, key, alt) => playback.register(iptv.resolve(key, Number(alt) || 0)));
+  ipcMain.on('iptv:release', (_e, token) => playback.release(token));
 
   setupUpdates(() => win, (...a) => console.log('[update]', ...a));
 

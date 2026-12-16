@@ -6,10 +6,17 @@ const crypto = require('crypto');
 let fetchImpl = (...args) => fetch(...args);
 function setFetch(fn) { fetchImpl = fn; }
 
-async function request(url, { method = 'GET', headers = {}, body, timeoutMs = 15000 } = {}) {
+async function request(url, { method = 'GET', headers = {}, body, timeoutMs = 15000, read = res => res.json() } = {}) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
+  // Use a single deadline for response headers and body consumption.
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('Timed out contacting ' + new URL(url).host));
+      ctrl.abort();
+    }, timeoutMs);
+  });
+  async function download() {
     const res = await fetchImpl(url, { method, headers, body, signal: ctrl.signal });
     if (!res.ok) {
       const err = new Error(`HTTP ${res.status} from ${new URL(url).host}`);
@@ -18,7 +25,10 @@ async function request(url, { method = 'GET', headers = {}, body, timeoutMs = 15
       if (ra) err.retryAfter = /^\d+$/.test(ra) ? Number(ra) * 1000 : Math.max(0, Date.parse(ra) - Date.now()) || null;
       throw err;
     }
-    return res;
+    return read(res);
+  }
+  try {
+    return await Promise.race([download(), deadline]);
   } catch (e) {
     if (e.name === 'AbortError') throw new Error(`Timed out contacting ${new URL(url).host}`);
     throw e;
@@ -28,8 +38,7 @@ async function request(url, { method = 'GET', headers = {}, body, timeoutMs = 15
 }
 
 async function getJson(url, opts = {}) {
-  const res = await request(url, { ...opts, headers: { Accept: 'application/json', ...(opts.headers || {}) } });
-  return res.json();
+  return request(url, { ...opts, headers: { Accept: 'application/json', ...(opts.headers || {}) } });
 }
 
 function uuid() { return crypto.randomUUID(); }

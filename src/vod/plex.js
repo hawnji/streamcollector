@@ -56,7 +56,7 @@ module.exports = function createPlexVod() {
     const res = await request(`${LUMA}?lumaCache=static-when-signed-out&url=${encodeURIComponent(encodeURIComponent(gridUrl(genre, n)))}`, {
       method: 'POST', headers: { Accept: 'application/json', Origin: BASE, Referer: `${BASE}/on-demand` }, timeoutMs: 30000,
     });
-    const parsed = parseGrid(await res.json());
+    const parsed = parseGrid(res);
     cache.set(k, { at: Date.now(), res: parsed });
     return parsed;
   }

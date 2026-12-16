@@ -14,7 +14,7 @@ async function fetchApi() {
   const out = {};
   await Promise.all(FILES.map(async f => {
     const res = await request(`${API}/${f}.json`, { headers: { Accept: 'application/json' }, timeoutMs: 90000 });
-    out[f] = await res.json();
+    out[f] = res;
   }));
   return out;
 }

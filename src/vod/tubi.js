@@ -41,7 +41,7 @@ function parseTitles(html) {
 
 module.exports = function createTubiVod() {
   async function fetchPage(path) {
-    const html = await (await request(`${BASE}${path}`, { headers: { Accept: 'text/html' }, timeoutMs: 30000 })).text();
+    const html = await request(`${BASE}${path}`, { headers: { Accept: 'text/html' }, timeoutMs: 30000, read: r => r.text() });
     return parseTitles(html);
   }
   return {

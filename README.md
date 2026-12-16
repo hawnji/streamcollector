@@ -65,6 +65,18 @@ Things to know:
 - If a stream won't play in a tile, the tile shows why and offers **Open in browser** and **Retry**.
 - Watching many HD channels at once uses a lot of internet. Each tile automatically picks a quality that fits its size.
 
+## Video Finder
+
+Open **Multiview → ＋ Video Finder**. Enter a web address, a direct video link or search terms and press **Go**. Searches go to DuckDuckGo. Use the arrows to go back and forward, or ↻ to reload. The browser is muted. If the video list stays empty, press Play on the page. Each player may need a click.
+
+Press **☆** to bookmark the current page. Click a bookmark to reopen it or **✕** beside it to remove it. Bookmarks store the title and full address locally between sessions, so avoid saving private or temporary links. Closing Video Finder ends the browsing session. Opening a direct media link starts a new scan and clears the previous selections.
+
+Use **Preview** to check a result, select one or more videos, then choose **Add to Multiview**. The grid holds nine tiles. Choose **Auto** layout to see them all. Finder tiles last for this session.
+
+HLS playlists show one result with the available resolutions when the playlist lists them. **Auto** adapts to the tile size and connection. You can also change quality on the tile. Separate MP4 and WebM addresses appear individually.
+
+Detection is best effort. Some ads or video fragments may appear. Videos that require a login, DRM or the original player may fail outside the page. If a link expires, use **Scan again** on the failed tile to find a fresh link.
+
 ## Adding your own sites (with automatic rescan)
 
 Under **My sites** in the sidebar, click **＋ Add a site** and paste the address of a page that plays live video.

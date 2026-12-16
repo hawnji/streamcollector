@@ -148,6 +148,7 @@
           <input id="masterVol" type="range" min="0" max="100" step="1" value="100" aria-label="Master volume">
           <span id="masterPct" class="pct">100%</span>
         </div>
+        <button id="openFinder" class="btn">＋ Video Finder</button>
         <button id="clearAll" class="ghost">Clear all</button>
       </div>
       <div id="grid" class="grid"></div>
@@ -158,6 +159,32 @@
     </section>
   </main>
 
+  <dialog id="finder" aria-labelledby="finderTitle">
+    <header><h2 id="finderTitle">Video Finder</h2><button class="icon-btn" id="finderClose" aria-label="Close">✕</button></header>
+    <form id="finderForm">
+      <button type="button" class="icon-btn" id="finderBack" title="Back" aria-label="Back">←</button>
+      <button type="button" class="icon-btn" id="finderForward" title="Forward" aria-label="Forward">→</button>
+      <button type="button" class="icon-btn" id="finderReload" title="Reload" aria-label="Reload">↻</button>
+      <input id="finderUrl" type="text" placeholder="Search DuckDuckGo or enter a site or video URL" aria-label="Search or enter address" required autofocus autocomplete="off" spellcheck="false">
+      <button type="button" class="icon-btn" id="finderStar" aria-label="Bookmark page">☆</button>
+      <button class="btn">Go</button>
+    </form>
+    <nav id="finderBookmarks" aria-label="Bookmarks"></nav>
+    <div class="finder-body">
+      <div id="finderStage">
+        <div id="finderPage"></div>
+        <div id="finderPreview" hidden>
+          <video controls muted playsinline></video>
+          <button class="btn secondary" id="endPreview">Close preview</button>
+        </div>
+      </div>
+      <div class="finder-side">
+        <header><b id="finderCount" aria-live="polite"></b><button id="finderAll" class="ghost small">Select all</button></header>
+        <div id="finderList"></div>
+      </div>
+    </div>
+    <footer><span id="finderStatus" role="status"></span><button class="btn" id="finderAdd">Add to Multiview</button></footer>
+  </dialog>
   <dialog id="siteDialog">
     <form id="siteForm" method="dialog">
       <h2>Add a site</h2>
@@ -259,5 +286,6 @@
 
   <script src="../../node_modules/hls.js/dist/hls.min.js"></script>
   <script src="app.js"></script>
+  <script src="finder.js"></script>
 </body>
 </html>
