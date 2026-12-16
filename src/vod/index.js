@@ -32,14 +32,30 @@ class VodRegistry {
 
   collections(id) { return this.get(id).collections(); }
 
-  async browse(id, collectionId, page = 1) {
-    return this.get(id).browse(String(collectionId), Math.max(1, Number(page) || 1));
+  async browse(id, collectionId, page = 1, kind) {
+    return this.listPage(this.get(id), 'browse', String(collectionId), page, kind);
   }
 
-  async search(id, q, page = 1) {
+  async search(id, q, page = 1, kind) {
     const p = this.get(id);
     if (!p.canSearch) return { items: [], hasMore: false };
-    return p.search(String(q || '').slice(0, 200), Math.max(1, Number(page) || 1));
+    return this.listPage(p, 'search', String(q || '').slice(0, 200), page, kind);
+  }
+
+  async listPage(provider, method, value, page, kind) {
+    const filter = ['movie', 'show'].includes(kind) ? kind : 'all';
+    let cursor = Math.max(1, Number(page) || 1);
+    // A mixed catalog can have entire pages of only movies. Bound the
+    // lookahead and let Load more continue from the last page examined.
+    for (let attempt = 0; ; attempt++, cursor++) {
+      const result = await provider[method](value, cursor, filter);
+      if (filter === 'all') return result;
+      const items = result.items.filter(i => filter === 'movie'
+        ? i.type === 'movie' : i.type === 'series' || i.type === 'episode');
+      if (items.length || !result.hasMore || attempt >= 2) {
+        return { items, hasMore: !!result.hasMore, page: cursor };
+      }
+    }
   }
 
   async episodes(item) {

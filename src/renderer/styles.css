@@ -130,7 +130,8 @@ main { flex: 1; min-height: 0; }
   gap: 10px; background: #000d; text-align: center; padding: 16px;
 }
 .tile .overlay .msg { max-width: 360px; color: var(--muted); }
-.tile .overlay .row { display: flex; gap: 8px; }
+.tile .overlay .row { display: flex; gap: 8px; flex-wrap:wrap; justify-content:center; }
+.tile .overlay .row button { flex:none; }
 .spinner { width: 28px; height: 28px; border: 3px solid #fff3; border-top-color: #fff; border-radius: 50%; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -260,6 +261,7 @@ button.g-name:hover { background: var(--panel-2); }
 #vodQuery { padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
 #vodQuery:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .vod-search .btn { flex: none; }
+#vodKind button { flex:auto; padding:7px 4px; font-size:13px; }
 
 /* IPTV (test tab) */
 .tab .beta { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--warn); border: 1px solid currentColor; border-radius: 4px; padding: 0 3px; margin-left: 2px; }

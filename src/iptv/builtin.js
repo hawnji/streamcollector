@@ -1,6 +1,6 @@
 // Built-in playlists in the IPTV tab. Each can be turned off but not removed.
 //
-// Both lists were checked by hand (2026-12-03). Free-TV aims for free-to-air
+// The original two lists were checked by hand (2026-12-03). Free-TV aims for free-to-air
 // channels only, but some of its entries are restreams of pay channels from
 // private servers, so those are dropped here:
 //   - streams on a bare IP address or a known restream/reseller host,
@@ -37,6 +37,36 @@ function freeTvKeep(e) {
   return true;
 }
 
+// Only public playlist addresses ship with the app. Do not fetch community
+// lists at startup unless the user has opted in.
+const nexonic = 'https://nexonic-technologies.github.io/nexonic-iptv/playlists';
+const generated = 'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/refs/heads/main/playlists';
+const doms9 = 'https://raw.githubusercontent.com/doms9/iptv/refs/heads/default/M3U8';
+const dearbulut = 'https://dearbulut.github.io/iptv/playlists';
+const aria = 'https://raw.githubusercontent.com/aria-tv/aria/refs/heads/main';
+const community = [
+  ['nexonic', 'Nexonic', `${nexonic}/all.m3u`],
+  ['nexonic-radio', 'Nexonic Radio', `${nexonic}/radio/all.m3u`],
+  ['nexonic-verified', 'Nexonic Verified', `${nexonic}/verified.m3u`],
+  ['nexonic-untested', 'Nexonic Untested', `${nexonic}/community/untested.m3u`],
+  ['freecasthub', 'FreeCastHub', 'https://raw.githubusercontent.com/freecasthub/public-iptv/main/playlist.m3u'],
+  ['roku', 'Roku', `${generated}/roku_all.m3u`],
+  ['pluto-us', 'Pluto TV US', `${generated}/plutotv_us.m3u`],
+  ['tubi', 'Tubi', `${generated}/tubi_all.m3u`],
+  ['doms9-tv', 'Doms9 TV', `${doms9}/TV.m3u8`],
+  ['doms9-base', 'Doms9 Base', `${doms9}/base.m3u8`],
+  ['doms9-events', 'Doms9 Events', `${doms9}/events.m3u8`],
+  ['dearbulut', 'Dearbulut', `${dearbulut}/online.m3u`],
+  ['dearbulut-sports', 'Dearbulut Sports', `${dearbulut}/category/sports.m3u`],
+  ['shovo', 'Shovo', 'https://shovo127.github.io/IPTV-By-Shovo/index.m3u'],
+  ['aria-plus', 'Aria+', `${aria}/aria%2B.m3u`],
+  ['aria', 'Aria', `${aria}/aria.m3u`],
+].map(([id, name, url]) => ({
+  id, builtin: id, name, url, optIn: true,
+  about: `Community playlist from ${url}. Channel availability and content may change.`,
+  keep: entry => /^https?:\/\//i.test(entry.url),
+}));
+
 const BUILTIN = [
   {
     builtin: 'freetv',
@@ -56,6 +86,7 @@ const BUILTIN = [
     about: 'Free-to-air channels from Australian and New Zealand broadcasters (i.mjh.nz). Most only play in Australia or New Zealand.',
     keep: e => /^https:\/\/[ic]\.mjh\.nz\//i.test(e.url),
   },
+  ...community,
 ];
 
 module.exports = { BUILTIN, freeTvKeep };

@@ -70,6 +70,18 @@ async function test() {
   assert.equal(reports[0][2], false);
   assert.equal(headers(8, b).Referer, undefined);
 
+  const titleUrl = 'https://watch.plex.tv/movie/example';
+  const actions = new Map();
+  let opened;
+  ctx.channelFor = () => ({ vod: { source: 'plex', type: 'movie' }, webUrl: titleUrl });
+  ctx.el = (tag, attrs, text) => { if (tag === 'button') actions.set(text, attrs.onclick); };
+  ctx.startPage = (tile, url, gen, focus) => { opened = { url, gen, focus }; };
+  ctx.showFallback(w, 'Plex could not load the video.');
+  actions.get('Plex page in tile')();
+  assert.deepEqual(opened, { url: titleUrl, gen: w.gen, focus: false });
+  assert.equal(w.pageFail, null);
+  assert.ok(actions.has('Open in browser ↗') && actions.has('Retry'));
+
   let signal;
   util.setFetch(async (_, opts) => {
     signal = opts.signal;

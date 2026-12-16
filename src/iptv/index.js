@@ -135,16 +135,20 @@ class IptvManager {
 
   settings() {
     const s = this.ctx.store.get('iptv') || {};
+    const personal = (s.playlists || []).filter(p => !p.builtin);
+    // Keep existing imports editable with their original IDs, guide and groups.
+    const imported = new Set(personal.filter(p => p.url).map(p => directUrl(p.url)));
     return {
       org: { enabled: true, countries: [], categories: [], languages: [], nsfw: false, epgUrl: '', ...(s.org || {}) },
-      // Built-in playlists first (on unless turned off), then the user's own.
+      // A personal copy takes precedence over its community preset.
       health: { auto: true, showDead: false, merge: true, interval: 6, ...(s.health || {}) },
       playlists: [
-        ...BUILTIN.map(b => {
+        ...BUILTIN.filter(b => !b.optIn || !imported.has(b.url)).map(b => {
           const saved = (s.playlists || []).find(p => p.builtin === b.builtin) || {};
-          return { id: b.id, builtin: b.builtin, name: b.name, url: b.url, about: b.about, fileName: null, epgUrl: '', enabled: saved.enabled !== false, groups: saved.groups || [] };
+          const enabled = b.optIn ? saved.enabled === true : saved.enabled !== false;
+          return { id: b.id, builtin: b.builtin, name: b.name, url: b.url, about: b.about, fileName: null, epgUrl: '', enabled, groups: saved.groups || [] };
         }),
-        ...(s.playlists || []).filter(p => !p.builtin),
+        ...personal,
       ],
     };
   }

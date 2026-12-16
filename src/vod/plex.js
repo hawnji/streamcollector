@@ -82,10 +82,9 @@ module.exports = function createPlexVod() {
         return {
           type: 'page',
           url: `${BASE}/watch/movie/${item.id}?uri=${uri}`,
-          // Many Plex movies are protected with Widevine DRM, which this app
-          // (stock Electron) doesn't have: Plex's player then shows this.
+          // This generic player error doesn't identify the underlying cause.
           failText: 'There was an error loading the video',
-          failReason: "Plex couldn't play this title in the app. Plex protects many of its movies with DRM (Widevine), which the app doesn't include, so it plays on Plex's website instead.",
+          failReason: "Plex couldn’t load the video. Try the title page to check viewing options, or open Plex in your browser.",
         };
       }
       // Shows: open the show's page in the tile so an episode can be picked.

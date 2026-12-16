@@ -5,6 +5,8 @@ const util = require('../src/sources/util');
 const { VodRegistry } = require('../src/vod');
 
 const routes = {
+  'tubitv.com/search/': () => '<script>window.__data={"video":{"byId":{}}}</script>',
+  'tubitv.com/category/recommended_tv': () => '<script>window.__data={"video":{"byId":{"0200002":{"title":"Tubi Show","type":"s"},"0300003":{"title":"Another Show","type":"s"}}}}</script>',
   'archive.org/advancedsearch.php': u => ({ response: { numFound: 100, docs: [
     { identifier: 'night_of_the_living_dead', title: 'Night of the Living Dead', year: '1968', runtime: '1:36:00' },
     { identifier: `item_${u.searchParams.get('page')}`, title: ['Other'] },
@@ -66,6 +68,9 @@ const ctx = { deviceId: 'dev', sessionId: 'sid', log: () => {}, store: { get: ()
   assert.equal(ch.total, 100);
   assert.ok((await vod.channelItem('archive', 'feature_films', 1)).skip, 'items without video are skipped');
   assert.equal((await vod.search('archive', '  ', 1)).items.length, 0);
+  assert.equal((await vod.collections('archive')).find(c => c.id === 'classic_tv').kind, 'show');
+  assert.equal((await vod.browse('archive', 'classic_tv', 1, 'show')).items[0].type, 'episode');
+  assert.equal((await vod.search('archive', 'Classic', 1, 'show')).items[0].type, 'episode');
 
   // Pluto TV: categories, items, episodes, search, HLS address.
   const pc = await vod.collections('pluto');
@@ -93,6 +98,7 @@ const ctx = { deviceId: 'dev', sessionId: 'sid', log: () => {}, store: { get: ()
   assert.equal(px.items[0].title, 'The Film & Co');
   const pxr = await vod.resolve(px.items[0]);
   assert.equal(pxr.type, 'page');
+  assert.doesNotMatch(pxr.failReason, /DRM|Widevine/);
   assert.equal(pxr.url, 'https://watch.plex.tv/watch/movie/the-film?uri=provider%3A%2F%2Ftv.plex.provider.vod%2Flibrary%2Fmetadata%2F5d776b59ad5437001f79c6f8');
   assert.equal((await vod.resolve(px.items[1])).focus, false, 'shows open their page');
   assert.deepEqual((await vod.search('plex', 'film', 1)).items.map(i => i.id), ['the-film']);
@@ -106,6 +112,25 @@ const ctx = { deviceId: 'dev', sessionId: 'sid', log: () => {}, store: { get: ()
   const tr = await vod.resolve(tb.items[0]);
   assert.deepEqual([tr.type, tr.url], ['page', 'https://tubitv.com/movies/100001']);
   assert.equal((await vod.resolve(tb.items[1])).focus, false, 'series open their page');
+  assert.ok((await vod.collections('tubi')).some(c => c.id === 'recommended_tv'));
+  const tubiShows = await vod.search('tubi', 'show', 1, 'show');
+  assert.deepEqual(tubiShows.items.map(i => i.title), ['Tubi Show', 'Another Show']);
+  assert.equal((await vod.search('tubi', 'show', 1, 'movie')).items.length, 0);
 
+  for (const [source, collection] of [['pluto', 'c1'], ['plex', 'popular'], ['tubi', 'action']]) {
+    const movies = await vod.browse(source, collection, 1, 'movie');
+    const shows = await vod.browse(source, collection, 1, 'show');
+    assert.deepEqual(movies.items.map(i => i.type), ['movie'], source);
+    assert.deepEqual(shows.items.map(i => i.type), ['series'], source);
+  }
+  assert.deepEqual((await vod.search('plex', 'series', 1, 'show')).items.map(i => i.id), ['a-series']);
+  assert.equal((await vod.search('plex', 'series', 1, 'movie')).items.length, 0);
+  vod.providers.set('mixed', { browse: async (_, page) => ({
+    items: [{ type: page === 5 ? 'series' : 'movie' }], hasMore: page < 5,
+  }) });
+  const first = await vod.browse('mixed', 'popular', 1, 'show');
+  assert.deepEqual(first, { items: [], hasMore: true, page: 3 });
+  const next = await vod.browse('mixed', 'popular', first.page + 1, 'show');
+  assert.deepEqual(next, { items: [{ type: 'series' }], hasMore: false, page: 5 });
   console.log('All on-demand tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

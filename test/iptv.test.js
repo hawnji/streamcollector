@@ -10,6 +10,7 @@ const { parseM3U } = require('../src/iptv/m3u');
 const { parseXmltv, parseTime, decodeGuide } = require('../src/iptv/xmltv');
 const org = require('../src/iptv/iptvorg');
 const { IptvManager } = require('../src/iptv');
+const { BUILTIN } = require('../src/iptv/builtin');
 
 const now = Date.now();
 const xt = ms => { const d = new Date(now + ms); const p = n => String(n).padStart(2, '0'); return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}00 +0000`; };
@@ -142,7 +143,35 @@ util.setFetch(async url => {
   const ctx = { noHealthTimer: true, log: () => {}, store: { get: k => mem[k], set: (k, v) => { mem[k] = v; } } };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-iptv-'));
   const m = new IptvManager(ctx, dir);
+  const community = BUILTIN.filter(b => b.optIn);
+  assert.equal(community.length, 16);
+  assert.equal(new Set(BUILTIN.map(b => b.id)).size, BUILTIN.length);
+  assert.equal(new Set(BUILTIN.map(b => b.url)).size, BUILTIN.length);
+  for (const b of community) {
+    const u = new URL(b.url);
+    assert.equal(u.protocol, 'https:');
+    assert.ok(!u.search && !u.username && !u.password);
+  }
+  let downloads = 0;
+  const roku = community.find(b => b.id === 'roku');
+  const rokuUrl = new URL(roku.url);
+  routes[rokuUrl.host + rokuUrl.pathname] = () => {
+    downloads++;
+    return '#EXTM3U\n#EXTINF:-1 group-title="Movies",Example\nhttps://cdn.example/movie.m3u8\n';
+  };
   let r = await m.load();
+  assert.equal(downloads, 0);
+  assert.equal(r.sources.filter(s => s.builtin && !s.enabled).length, 16);
+  m.updatePlaylist('roku', { enabled: true, groups: ['Movies'] });
+  const restarted = new IptvManager(ctx, dir);
+  const enabled = (await restarted.load()).sources.find(s => s.id === 'roku');
+  assert.equal(enabled.count, 1);
+  assert.equal(enabled.groupsPicked, 1);
+  assert.equal(downloads, 1);
+  m.updatePlaylist('roku', { enabled: false, groups: [] });
+  const personal = { id: 'prior', name: 'My list', url: roku.url, enabled: false, groups: ['Movies'], epgUrl: 'https://guide.example/a.xml' };
+  const previous = new IptvManager({ ...ctx, store: { get: () => ({ playlists: [personal] }) } }, dir);
+  assert.deepEqual(previous.settings().playlists.filter(p => p.url === roku.url), [personal]);
   assert.equal(r.sources[0].needsFilter, true);
   assert.equal(r.channels.filter(c => c.key.startsWith('iptv:org:')).length, 0);
   const opts = await m.orgOptions();
@@ -182,7 +211,7 @@ util.setFetch(async url => {
   assert.equal(fromFile.playlist.name, 'family');
 
   r = await m.load();
-  assert.deepEqual(r.sources.map(s => [s.name, s.count]), [['iptv-org', 1], ['Free-TV', 2], ['Australia & NZ (mjh)', 1], ['lists.example', 2], ['family', 1]]);
+  assert.deepEqual(r.sources.filter(s => s.enabled !== false).map(s => [s.name, s.count]), [['iptv-org', 1], ['Free-TV', 2], ['Australia & NZ (mjh)', 1], ['lists.example', 2], ['family', 1]]);
   assert.deepEqual(r.channels.filter(c => c.source === 'pl-freetv').map(c => c.name), ['Rai 1', 'Discovery Channel'], 'pay restreams, Pluto and YouTube left out');
   assert.ok(!r.sources[1].guideError && r.sources[1].guideCount == null, "Free-TV's guide files are not loaded");
   assert.equal(r.channels.find(c => c.source === 'pl-mjh').streams[0].userAgent, 'otg/1.5.1');

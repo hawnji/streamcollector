@@ -358,6 +358,7 @@ function overlay(w, content) {
 
 function showFallback(w, reason) {
   const c = channelFor(w.key);
+  const plexMovie = c?.vod?.source === 'plex' && c.vod.type === 'movie';
   // Hand the sound to a tile that is actually playing.
   if (!w.muted && !anyAudible(w)) {
     const other = state.watching.find(x => x !== w && x.ready);
@@ -366,8 +367,14 @@ function showFallback(w, reason) {
   destroyPlayer(w);
   overlay(w, [
     el('div', {}, el('b', {}, c ? c.name : 'Channel')),
-    el('div', { class: 'msg' }, `${reason || 'This stream could not play in the app.'}${c && c.webUrl ? " You can still try the service's own website." : ''}`),
+    el('div', { class: 'msg' }, `${reason || 'This stream could not play in the app.'}${c && c.webUrl && !plexMovie ? " You can still try the service's own website." : ''}`),
     el('div', { class: 'row' },
+      plexMovie && c.webUrl ? el('button', { class: 'btn secondary', onclick: () => {
+        destroyPlayer(w);
+        w.pageFail = null;
+        overlay(w, el('div', { class: 'spinner' }));
+        startPage(w, c.webUrl, w.gen, false);
+      } }, 'Plex page in tile') : null,
       c?.media ? el('button', { class: 'btn', onclick: () => openVideoFinder(c.webUrl) }, 'Scan again') : null,
       c && c.webUrl ? el('button', { class: 'btn', onclick: () => api.openExternal(c.webUrl) }, 'Open in browser ↗') : null,
       el('button', { class: 'btn secondary', onclick: () => { w.rescanned = false; w.alt = 0; startPlayback(w); } }, 'Retry')),
@@ -595,7 +602,8 @@ const focusScript = (on, failText = '') => `(() => {
   }
   const vids = [...document.querySelectorAll('video')];
   const failText = ${JSON.stringify(failText || '')};
-  if (failText && (document.body && document.body.innerText || '').includes(failText)) return 'failed';
+  if (failText && !vids.some(v => !v.paused && v.readyState >= 2) &&
+      (document.body && document.body.innerText || '').includes(failText)) return 'failed';
   if (!${on}) { vids.forEach(v => v.classList.remove('sc-focus')); root.classList.remove('sc-focus-on'); return vids.some(v => !v.paused) ? 'playing' : 'none'; }
   let best = null, score = 0;
   for (const v of vids) {
@@ -639,6 +647,7 @@ function startPage(w, url, gen, focus = true) {
     if (w.webview !== wv || w.gen !== gen) return;
     let status = 'none';
     try { status = await wv.executeJavaScript(focusScript(w.pageFocus, w.pageFail && w.pageFail.text)); } catch (_) { return; }
+    if (w.webview !== wv || w.gen !== gen) return;
     // The service's own player says it can't play this here.
     if (status === 'failed') return showFallback(w, w.pageFail.reason);
     // Web players sometimes reset their volume; keep the tile's setting.
@@ -1017,12 +1026,31 @@ $('#siteForm').addEventListener('submit', async e => {
    sources. Internet Archive and Pluto TV play in the app; Plex and Tubi play
    in their own web players inside the tile. */
 const vod = {
+  kind: store.get('vodKind', 'all'),
   providers: [], enabled: new Set(store.get('vodSources', ['archive', 'pluto', 'plex', 'tubi'])),
   collections: new Map(), // provider id -> [{id, name}]
   groups: [], group: null, // merged collections
   mode: 'browse', query: '', items: [], parts: [], loading: false,
   series: null, token: 0, errors: [],
 };
+
+function updateVodKind() {
+  document.querySelectorAll('#vodKind button').forEach(b => {
+    const active = b.dataset.kind === vod.kind;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+  $('#vodQuery').placeholder = vod.kind === 'movie' ? 'Search movies…' : vod.kind === 'show' ? 'Search TV shows…' : 'Search movies and shows…';
+}
+document.querySelectorAll('#vodKind button').forEach(b => b.addEventListener('click', () => {
+  if (vod.kind === b.dataset.kind) return;
+  vod.kind = b.dataset.kind;
+  store.set('vodKind', vod.kind);
+  updateVodKind();
+  buildVodGroups();
+  if (vod.mode === 'search') vodSearch(vod.query); else selectVodGroup(vod.group);
+}));
+updateVodKind();
 
 // Collections whose names mean the same thing are shown as one.
 const VOD_GENRES = [
@@ -1079,6 +1107,7 @@ function buildVodGroups() {
   for (const p of vod.providers) {
     if (!vod.enabled.has(p.id)) continue;
     for (const c of vod.collections.get(p.id) || []) {
+      if (vod.kind !== 'all' && c.kind && c.kind !== vod.kind) continue;
       const g = VOD_GENRES.find(([, , re]) => re.test(c.name));
       const key = g ? g[0] : `${p.id}:${c.id}`;
       if (!groups.has(key)) groups.set(key, { key, name: g ? g[1] : c.name, only: g ? null : p.name, parts: [], order: g ? VOD_GENRES.indexOf(g) : 100 });
@@ -1145,11 +1174,14 @@ async function loadVodList(reset) {
     part.page++;
     try {
       const r = part.kind === 'search'
-        ? await api.vodSearch(part.source, vod.query, part.page)
-        : await api.vodBrowse(part.source, part.collection, part.page);
-      part.hasMore = !!r.hasMore && (r.items || []).length > 0;
+        ? await api.vodSearch(part.source, vod.query, part.page, vod.kind)
+        : await api.vodBrowse(part.source, part.collection, part.page, vod.kind);
+      if (token !== vod.token) return [];
+      part.page = r.page || part.page;
+      part.hasMore = !!r.hasMore;
       return r.items || [];
     } catch (e) {
+      if (token !== vod.token) return [];
       part.hasMore = false;
       vod.errors.push(`${vodProvById(part.source).name} (${String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')})`);
       return [];
@@ -1182,6 +1214,10 @@ function updateVodStatus() {
     ? (n ? `${n} results for "${vod.query}"` : `Nothing found for "${vod.query}".`)
     : `${n}${more ? '+' : ''} titles in ${g ? g.name : 'this collection'}`;
   if (n && counts.size > 1) text += ` (${by})`;
+  if (!n && vod.kind !== 'all') {
+    text = `No ${vod.kind === 'movie' ? 'movies' : 'TV shows'} found in ${label}.`;
+    text += more ? ' Load more to keep looking.' : ' Try a different genre or source.';
+  }
   if (vod.errors.length) text += ` · Couldn't load ${vod.errors.join('; ')}`;
   $('#vodStatus').textContent = text;
 }

@@ -22,7 +22,7 @@ const FORMATS = ['h.264', 'MPEG4', 'h.264 IA', '512Kb MPEG4'];
 
 function searchUrl(q, page, rows = PAGE) {
   const p = new URLSearchParams({ q, rows: String(rows), page: String(page), output: 'json' });
-  for (const f of ['identifier', 'title', 'year', 'runtime', 'description']) p.append('fl[]', f);
+  for (const f of ['identifier', 'title', 'year', 'runtime', 'description', 'collection']) p.append('fl[]', f);
   p.append('sort[]', 'downloads desc');
   return `https://archive.org/advancedsearch.php?${p}`;
 }
@@ -38,7 +38,7 @@ function toItem(d, collection) {
     subtitle: [year, d.runtime].filter(Boolean).join(' · '),
     image: `https://archive.org/services/img/${encodeURIComponent(d.identifier)}`,
     imageShape: 'wide',
-    type: 'movie',
+    type: collection === 'classic_tv' || [].concat(d.collection || []).includes('classic_tv') ? 'episode' : 'movie',
     collection,
     playable: true,
     webUrl: `https://archive.org/details/${encodeURIComponent(d.identifier)}`,
@@ -75,12 +75,13 @@ module.exports = function createArchive() {
     name: 'Internet Archive',
     canSearch: true,
     canPlayCollectionAsChannel: true,
-    async collections() { return COLLECTIONS; },
+    async collections() { return COLLECTIONS.map(c => ({ ...c, kind: c.id === 'classic_tv' ? 'show' : 'movie' })); },
     browse(collectionId, page = 1) { return list(`collection:(${collectionId}) AND mediatype:(movies)`, page, collectionId); },
-    search(q, page = 1) {
+    search(q, page = 1, kind) {
       const query = cleanQuery(q);
       if (!query) return { items: [], hasMore: false };
-      return list(`(${query}) AND mediatype:(movies) AND ${SCOPE}`, page);
+      const scope = kind === 'show' ? 'collection:(classic_tv)' : kind === 'movie' ? SCOPE + ' AND NOT collection:(classic_tv)' : SCOPE;
+      return list(`(${query}) AND mediatype:(movies) AND ${scope}`, page, kind === 'show' ? 'classic_tv' : undefined);
     },
     async resolve(item) {
       const f = await bestFile(item.id);
